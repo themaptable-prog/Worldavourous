@@ -8,7 +8,7 @@ function b64(b) {
 }
 const un64 = (s) => Uint8Array.from(atob(s), (x) => x.charCodeAt(0));
 const themeArt = { Dark: "Tideglass", Light: "Willowreach", Parchment: "Sunroad", Celestial: "Nightfall" };
-const covers = Object.fromEntries(Object.values(themeArt).map((n) => [n, "/art/" + n + ".webp"]));
+const covers = Object.fromEntries(Object.values(themeArt).map((n) => [n, "./art/" + n + ".webp"]));
 const uid = () => hex(rng(16));
 let db, deviceKey, V, revision = 0, queue = Promise.resolve(), saving = false, failed = false, dirty = 0;
 function dbRequest(x) {
@@ -37,7 +37,7 @@ function unpackVault(v) {
 }
 async function initVault() {
   if (!isSecureContext || !crypto.subtle) throw Error("Open through HTTPS or the local launcher, not as a file.");
-  const open = indexedDB.open("worldavourous-1", 1);
+  const open = indexedDB.open("worldavourous-1"+(baseURL.pathname==="/"?"":baseURL.pathname), 1);
   open.onupgradeneeded = () => open.result.createObjectStore("local");
   db = await dbRequest(open);
   const candidate = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
@@ -129,6 +129,7 @@ function pickWorld(code, write = true) {
   tag = "All tags";
   min = 1;
   dismiss();
+  $("grid").className="grid";
   closeSide();
   reindex(S.name === "The Salt Coast" && !Object.keys(S.first).length, write);
   render();

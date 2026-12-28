@@ -1,0 +1,570 @@
+#requires -Version 5.1
+[CmdletBinding()]
+param(
+ [ValidateSet('Menu','Check','Local','Deploy','Doctor','Extract','GitHub','Both')][string]$Mode='Menu',
+ [switch]$Offline
+)
+$ErrorActionPreference = 'Stop'
+$script:Step = 'startup'
+$script:Release = '2026.12.28.3'
+$script:NodeVersion = 'not detected'
+$script:LastExit = '-'
+$script:Reason = 'UNEXPECTED'
+$script:Codes = '-'
+$script:Checks = @()
+$script:Config = 'wrangler.live.json'
+$script:Root = Join-Path $PSScriptRoot 'Worldavourous'
+$script:Base = Join-Path $script:Root ('v'+$script:Release)
+$script:Self = $PSCommandPath
+$script:Cloud = 'https://worldavourous.themaptable.com/'
+$script:Repo = ''
+$script:PayloadSHA = 'ARCHIVE_SHA256'
+$script:Pushed=$false
+$script:Deployed=$false
+function Read-WorldPayload {
+ $selfText=[IO.File]::ReadAllText($script:Self)
+ $mark='<#WORLDAVOUROUS_RELEASE'
+ $offset=$selfText.LastIndexOf($mark,[StringComparison]::Ordinal)
+ if($offset -lt 0){throw 'Missing release'}
+ $offset+=$mark.Length
+ return [Convert]::FromBase64String($selfText.Substring($offset,$selfText.IndexOf('#>',$offset)-$offset))
+}
+$script:WindowsPlatform = ($env:OS -eq 'Windows_NT')
+$script:Wrangler = Join-Path $script:Base 'node_modules/wrangler/bin/wrangler.js'
+$oldMetrics=$env:WRANGLER_SEND_METRICS
+$oldBanner=$env:WRANGLER_HIDE_BANNER
+$env:WRANGLER_SEND_METRICS='false'
+$env:WRANGLER_HIDE_BANNER='true'
+$script:Hints = @{
+ EXTRACT='Keep the complete installer in a writable local folder. Verify the downloaded checksum. Move conflicting files aside or use a new folder.'
+ LOCAL='This bundled server requires Windows x64 or compatible emulation. Close an older server first.'
+ GIT='Install Git and GitHub CLI, then restart PowerShell. Check the selected login, network and repository access.'
+ SYNC='Use a dedicated repository, with write permission on its default branch. Existing unrelated content, links or branch rules can prevent sync. No force push is used.'
+ PAGES='The Git push may already be complete. Check repository Settings > Pages and Pages permissions. Use the default branch and /docs, or retry later.'
+ NODE='Install Node.js 24 LTS, reopen PowerShell and retry.'
+ PACKAGE='Check npm access, disk space, package-lock.json and whether another terminal is using node_modules. Use the original extracted folder.'
+ BUILD='Check that worker.js, public and the original wrangler.json are present. Re-extract into a fresh directory and retry Check.'
+ LOGIN='Use browser login with the Cloudflare account that owns the zone. If an environment API token is active, verify its account and permissions.'
+ ACCOUNT='Confirm membership and access to the correct Cloudflare account. Do not paste an API key or password here.'
+ DNS='Verify the zone is active in Cloudflare. Check registrar nameservers and whether the requested hostname already serves another product.'
+ MAIL='In Cloudflare, open Compute > Email Service > Email Sending. Check domain status and DNS. Workers Free only sends to verified destinations.'
+ DEPLOY='Check Worker edit and route permissions, zone ownership, existing DNS, email binding and the selected account. Never remove a conflicting service blindly.'
+ HEALTH='Deployment may already be live. Wait for DNS and TLS, then run Doctor before deploying again. Check the custom domain in Workers.'
+ CHECK='Check the release files and tests. Re-extract with the directory structure intact.'
+ UNEXPECTED='Check the current step and retry in a fresh PowerShell window.'
+}
+function Set-WorldStep([string]$Name,[string]$Reason) {
+ $script:Step=$Name
+ $script:Reason=$Reason
+ $script:LastExit='-'
+ $script:Codes='-'
+ Write-Host ""
+ Write-Host ("== "+$Name+" ==") -ForegroundColor Cyan
+}
+function Read-WorldMenu([string]$Title,[string[]]$Items,[int]$Default=0) {
+ Write-Host ""
+ Write-Host $Title -ForegroundColor Cyan
+ if($Items.Count -eq 0){throw 'There are no choices'}
+ $index=$Default
+ if($Host.Name -eq 'ConsoleHost' -and ![Console]::IsInputRedirected -and ![Console]::IsOutputRedirected -and $Items.Count -lt 10){
+  Write-Host 'Use arrows then Enter, or press the number.'
+  while($true){
+   foreach($k in 0..($Items.Count-1)){
+    $label="$($k+1)  $($Items[$k])"
+    if($k -eq $index){Write-Host (' > '+$label) -ForegroundColor Green}else{Write-Host ('   '+$label)}
+   }
+   $key=[Console]::ReadKey($true)
+   if($key.Key -eq 'Enter'){return $index}
+   if($key.KeyChar -match '^[1-9]$' -and [int][string]$key.KeyChar -le $Items.Count){return ([int][string]$key.KeyChar - 1)}
+   if($key.Key -eq 'UpArrow'){$index=($index+$Items.Count-1)%$Items.Count}
+   if($key.Key -eq 'DownArrow'){$index=($index+1)%$Items.Count}
+   try{[Console]::SetCursorPosition(0,[Math]::Max(0,[Console]::CursorTop-$Items.Count))}catch{}
+  }
+ }
+ for($i=0;$i -lt $Items.Count;$i++){Write-Host ("{0}  {1}" -f ($i+1),$Items[$i])}
+ while($true){
+  $n=Read-Host "Choice [$($Default+1)]"
+  if($null -eq $n){throw 'Input ended'}
+  if(!$n){return $Default}
+  if($n -match '^[1-9][0-9]{0,3}$' -and [int]$n -le $Items.Count){return ([int]$n - 1)}
+ }
+}
+function Confirm-World([string]$Title) {
+ return ((Read-WorldMenu $Title @('No','Yes')) -eq 1)
+}
+function Read-WorldValue([string]$Question,[string]$Default,[string]$Pattern) {
+ if($Default -and (Read-WorldMenu $Question @("Use $Default",'Enter another value')) -eq 0){return $Default}
+ while($true){
+  $v=(Read-Host $Question).Trim()
+  if($v -match $Pattern){return $v}
+  Write-Host 'Check the format and try again.' -ForegroundColor Yellow
+ }
+}
+function Show-WorldReport([string]$Result) {
+ # Deliberate allowlist. Never put user input, exception text, mail, tokens or full CLI output here.
+ $lines=@(
+  '--- WORLDAVOUROUS SUPPORT START ---'
+  "release=$script:Release"
+  "timeUTC=$([DateTime]::UtcNow.ToString('s'))Z"
+  "mode=$Mode"
+  "stage=$script:Step"
+  "result=$Result"
+  "powershell=$($PSVersionTable.PSVersion)"
+  "node=$script:NodeVersion"
+  'wrangler=4.177.0'
+  "exit=$script:LastExit"
+  "codes=$script:Codes"
+  "checks=$($script:Checks -join ',')"
+  '--- WORLDAVOUROUS SUPPORT END ---'
+ )
+ $msg=$lines -join [Environment]::NewLine
+ Write-Host $msg
+ try {
+  if(!(Test-Path (Join-Path $script:Root '.setup'))){throw 'No workspace'}
+  $dir=Join-Path $script:Root '.setup'
+  [void][IO.Directory]::CreateDirectory($dir)
+  [IO.File]::WriteAllText((Join-Path $dir 'support.txt'),$msg)
+  Write-Host 'Saved .setup/support.txt. Copy only the support block for troubleshooting.'
+ }catch{Write-Host 'The report could not be saved. Copy the block above.'}
+ if($Result -ne 'OK' -and ![Console]::IsInputRedirected -and (Get-Command Set-Clipboard -ErrorAction SilentlyContinue)){
+  if(Confirm-World 'Copy the support block to your clipboard?'){
+   try{Set-Clipboard -Value $msg}catch{Write-Host 'Please select the block above manually.'}
+  }
+ }
+}
+function Invoke-WorldProgram([string]$Exe,[string[]]$Arguments,[switch]$AllowFailure) {
+ $prior=$ErrorActionPreference
+ $ErrorActionPreference='Continue'
+ try{
+  $text=(& $Exe @Arguments 2>&1 | Out-String)
+  $exit=$LASTEXITCODE
+ }finally{$ErrorActionPreference=$prior}
+ $script:LastExit=[int]$exit
+ if($exit -ne 0){
+  $matchesFound=[regex]::Matches($text,'(?i)(?:code[: =]+|HTTP[/0-9.]* +)([0-9]{3,6})\b|\b(EACCES|EPERM|ENOTFOUND|ECONNRESET|ETIMEDOUT|EINTEGRITY|ENOSPC|EAI_AGAIN|EBADENGINE|ELOCKVERIFY|ENOTCACHED|EUSAGE|MAIL_SEND_FAILED)\b')
+  $safe=@($matchesFound | ForEach-Object { $_.Groups[1].Value+$_.Groups[2].Value } | Select-Object -Unique -First 6)
+  if($safe.Count){$script:Codes=$safe -join ','}
+  if(!$AllowFailure){
+   if($text -match 'CNAME|hostname|already associated|zone not found'){ $script:Reason='DNS' }
+   elseif($text -match 'send_email|Email Sending|sender address'){ $script:Reason='MAIL' }
+   elseif($text -match 'Authentication error|not authenticated|10000'){ $script:Reason='LOGIN' }
+   Write-Host 'The command failed. Local diagnostic lines below may identify your account. Do not send these lines.' -ForegroundColor Yellow
+   if($script:Reason -notin @('LOGIN','ACCOUNT')){
+    $local=$text -replace '\x1b\[[0-9;]*m','' -replace 'https?://\S+','[url]' -replace '(?i)[\w.+-]+@[\w.-]+','[email]' -replace '[A-Za-z0-9_+/=-]{24,}','[redacted]'
+    @($local -split '\r?\n' | Where-Object {$_ -match '(?i)error|failed|denied|invalid|cannot|requires'} | Select-Object -First 4) | ForEach-Object { Write-Host $_ }
+   }
+   throw 'Command failed'
+  }
+ }
+ return $text
+}
+function Initialize-WorldNode {
+ Set-WorldStep 'Runtime check' 'NODE'
+ $n=Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+ if(!$n -or [version]((& $n.Source -p 'process.versions.node' 2>$null)) -lt [version]'22.13.0'){
+  if($script:WindowsPlatform -and $Mode -ne 'Check' -and !$Offline -and (Get-Command winget -ErrorAction SilentlyContinue)){
+   Write-Host 'Node LTS runs the Cloudflare deployment tools and automated checks. Installation changes your computer and may show a Windows approval prompt.'
+   if(Confirm-World 'Install Node.js LTS with winget?'){
+    & winget install --exact --id OpenJS.NodeJS.LTS --source winget
+    if($LASTEXITCODE -ne 0){throw 'Node install failed'}
+    $env:Path += ';'+(Join-Path $env:ProgramFiles 'nodejs')
+    $n=Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+   }
+  }
+ }
+ if(!$n){throw 'No Node'}
+ $script:NodeExe=$n.Source
+ $script:NodeVersion=(& $script:NodeExe --version | Out-String).Trim()
+ if($script:NodeVersion -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or [version]($script:NodeVersion.Substring(1)) -lt [version]'22.13.0'){throw 'Wrong Node'}
+ Write-Host "Node $script:NodeVersion found."
+ $script:Checks+='node'
+}
+function Install-WorldTools {
+ Set-WorldStep 'Install locked Cloudflare tooling' 'PACKAGE'
+ Write-Host 'npm ci installs the pinned project packages in this extracted directory. It replaces only this project node_modules. No global CLI is installed.'
+ $npmName=if($script:WindowsPlatform){'npm.cmd'}else{'npm'}
+ $npm=(Get-Command $npmName -CommandType Application | Select-Object -First 1).Source
+ $npmArgs=@('ci','--include=dev','--no-audit','--no-fund')
+ if($Offline){$npmArgs+='--offline'}
+ [void](Invoke-WorldProgram $npm $npmArgs)
+ $script:Checks+='packages'
+}
+function Test-WorldBuild([string]$Path) {
+ Set-WorldStep 'Application tests' 'CHECK'
+ [void](Invoke-WorldProgram $script:NodeExe @('--test','tests/release.test.js'))
+ $script:Checks+='tests'
+ Set-WorldStep 'Compile Worker and check bindings without publishing' 'BUILD'
+ [void](Invoke-WorldProgram $script:NodeExe @($script:Wrangler,'deploy','--dry-run','--config',$Path))
+ $script:Checks+='dry-run'
+ Write-Host 'Application tests and deployment compilation passed.' -ForegroundColor Green
+}
+function Get-WorldAccount {
+ Set-WorldStep 'Cloudflare browser sign-in' 'LOGIN'
+ Write-Host 'Sign in with the account managing your domain. Wrangler stores its own login locally. Never enter your password, API tokens or emailed sign-in links here.'
+ $out=Invoke-WorldProgram $script:NodeExe @($script:Wrangler,'whoami','--json') -AllowFailure
+ if($script:LastExit -ne 0 -or $out -match '"loggedIn"\s*:\s*false'){
+  & $script:NodeExe $script:Wrangler login
+  if($LASTEXITCODE -ne 0){throw 'Login failed'}
+  $out=Invoke-WorldProgram $script:NodeExe @($script:Wrangler,'whoami','--json')
+ }
+ Set-WorldStep 'Select deployment account' 'ACCOUNT'
+ $start=$out.IndexOf('{')
+ $info=$out.Substring($start,$out.LastIndexOf('}')-$start+1) | ConvertFrom-Json
+ $accounts=@($info.accounts)
+ if(!$info.loggedIn -or !$accounts.Count){throw 'No accounts'}
+ Write-Host ("Signed in as "+$info.email)
+ $num=Read-WorldMenu 'Which account owns the zone?' @($accounts | ForEach-Object {"$($_.name) ($($_.id))"})
+ 
+ $account=$accounts[$num]
+ if($account.id -notmatch '^[a-f0-9]{32}$'){throw 'Account unavailable'}
+ $script:Checks+='account'
+ return $account
+}
+function Test-WorldSite([string]$Origin) {
+ Set-WorldStep 'Check public HTTPS, build, email binding and app shell' 'HEALTH'
+ Write-Host 'Site checks do not send email. A new domain can take time to receive its certificate.'
+ for($n=0;$n -lt 6;$n++){
+  try{
+   $r=Invoke-RestMethod -Uri "$Origin/api/health" -Method Get -TimeoutSec 12 -MaximumRedirection 0
+   if($r.version -eq $script:Release -and $r.email -and $r.storage){
+    $shell=Invoke-WebRequest -UseBasicParsing -Uri "$Origin/" -TimeoutSec 12 -MaximumRedirection 0
+    if($shell.Content -match '/start.js' -and $shell.Content -match '/setup.js'){
+     $script:Checks+='https','release','database','email-binding','shell'
+     Write-Host 'The site and binding checks passed. Confirm real delivery by requesting sign-in in the browser.' -ForegroundColor Green
+     return
+    }
+   }
+  }catch{}
+  if($n -lt 5){Start-Sleep -Seconds 5}
+ }
+ throw 'Public health check did not pass'
+}
+function Write-WorldConfig($Account,[string]$Domain,[string]$Site,[string]$Sender,[string]$Worker) {
+ $cfg=Get-Content -Raw 'wrangler.json' | ConvertFrom-Json
+ $cfg.name=$Worker
+ $cfg.vars.ORIGIN="https://$Site"
+ $cfg.vars.FROM=$Sender
+ $cfg | Add-Member -NotePropertyName 'account_id' -NotePropertyValue $Account.id
+ $cfg | Add-Member -NotePropertyName 'routes' -NotePropertyValue @(@{pattern=$Site;custom_domain=$true})
+ $cfg | Add-Member -NotePropertyName 'send_email' -NotePropertyValue @(@{name='EMAIL';allowed_sender_addresses=@($Sender)})
+ [IO.File]::WriteAllText((Join-Path $script:Base $script:Config),($cfg | ConvertTo-Json -Depth 15),[Text.UTF8Encoding]::new($false))
+}
+function Publish-WorldApp {
+ $account=Get-WorldAccount
+ Set-WorldStep 'Choose site and check DNS' 'DNS'
+ $dnsPattern='^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
+ $previous=$null
+ if(Test-Path $script:Config){$previous=Get-Content -Raw $script:Config | ConvertFrom-Json}
+ $defaultSite='worldavourous.themaptable.com'
+ $defaultName='worldavourous'
+ if($previous){$defaultSite=([uri]$previous.vars.ORIGIN).Host;$defaultName=$previous.name}
+ Write-Host 'Use the active Cloudflare DNS zone. Enter the root domain without https or a path. This script does not delete DNS records, change your registrar nameservers or change incoming mail.'
+ $domain=(Read-WorldValue 'Cloudflare zone' 'themaptable.com' $dnsPattern).ToLowerInvariant()
+ if(!$defaultSite.EndsWith(".$domain") -and $defaultSite -ne $domain){$defaultSite="worldavourous.$domain"}
+ do{
+  $site=(Read-WorldValue 'Public hostname for the app. A spare subdomain keeps the root website separate' $defaultSite $dnsPattern).ToLowerInvariant()
+ }while($site -ne $domain -and !$site.EndsWith(".$domain"))
+ $worker=(Read-WorldValue 'Dedicated Worker name. Use the same name for updates to retain account data' $defaultName '^[a-z][a-z0-9-]{1,49}$').ToLowerInvariant()
+ if(Get-Command Resolve-DnsName -ErrorAction SilentlyContinue){
+  $ns=@(Resolve-DnsName -Name $domain -Type NS -DnsOnly -ErrorAction SilentlyContinue | Where-Object {$_.Type -eq 'NS'} | ForEach-Object {$_.NameHost})
+  Write-Host "Published nameservers: $($ns -join ', ')"
+  if(!($ns -match 'cloudflare\.com\.?$')){
+   Write-Host 'Cloudflare delegation could not be confirmed. Check the zone in Overview. If onboarding, copy its assigned nameservers into your registrar and preserve your existing DNS records. Wait until Active.'
+   if(!(Confirm-World 'Have you verified active custom nameservers?')){throw 'DNS readiness'}
+  }
+  $rr=@(Resolve-DnsName -Name $site -Type A -DnsOnly -ErrorAction SilentlyContinue | Where-Object {$_.Type -in @('A','CNAME')})
+  if($rr.Count){
+   Write-Host 'The hostname resolves already. Use it only for an existing Worldavourous deployment. A different domain can have a separate browser vault.' -ForegroundColor Yellow
+   if(!(Confirm-World 'Is this the existing Worldavourous hostname you want to update?')){throw 'Existing hostname'}
+  }
+ }
+ Set-WorldStep 'Verify sending domain' 'MAIL'
+ Write-Host 'Cloudflare dashboard > Compute > Email Service > Email Sending > Onboard Domain. Select your zone and review the proposed sender DNS. Wait for verification. Leave inbound mail settings alone.'
+ Write-Host 'Workers Free can only send to verified recipients. For other recipients Workers Paid is needed. This script never purchases a plan.'
+ Write-Host 'Save the chosen sender and site name. Domain and account configuration is saved in wrangler.live.json, excluded from Git.'
+ if(Confirm-World 'Open the Cloudflare dashboard for sender setup?'){Start-Process 'https://dash.cloudflare.com/'}
+ if(!(Confirm-World 'Is Email Sending verified and enabled on this domain?')){throw 'Mail pending'}
+ $defaultSender="hello@$domain"
+ if($previous -and $previous.vars.FROM -like "*@$domain"){$defaultSender=$previous.vars.FROM}
+ $sender=(Read-WorldValue 'From address for login and invitation emails. Use an address on the sending zone' $defaultSender ('^[a-z0-9._%+-]+@'+[regex]::Escape($domain)+'$')).ToLowerInvariant()
+ if($previous -and ($previous.name -ne $worker -or $previous.account_id -ne $account.id -or $previous.vars.ORIGIN -ne "https://$site")){
+  Write-Host 'Changing the target may separate old accounts or device data from the new service. Back up local worlds first. The existing configuration will be preserved in .setup.' -ForegroundColor Yellow
+  if(!(Confirm-World 'Change the Cloudflare destination?')){return}
+  [void][IO.Directory]::CreateDirectory((Join-Path $script:Root '.setup'))
+  Copy-Item $script:Config (Join-Path $script:Root ('.setup/previous-'+[DateTime]::UtcNow.Ticks+'.json'))
+ }
+ $script:Cloud="https://$site/"
+ Write-Distribution
+ Write-WorldConfig $account $domain $site $sender $worker
+ Copy-Item $script:Config (Join-Path $script:Root '.setup/target.json') -Force
+ Test-WorldBuild $script:Config
+ Set-WorldStep 'Deploy approved Worker, Durable Object, static assets and HTTPS domain' 'DEPLOY'
+ Write-Host ("Account: "+$account.name+" / "+$account.id)
+ Write-Host "Worker: $worker   Website: https://$site   Sender: $sender"
+ Write-Host 'This creates or updates the dedicated Worker and its SQLite Durable Object, changes its configured routes and publishes the public app shell. Keep the same Worker and hostname for future updates. Never choose another app as the target.'
+ if(!(Confirm-World 'Publish this configuration to Cloudflare now?')){
+  Write-Host 'Stopped before publication. No site changes requested.';return
+ }
+ [void](Invoke-WorldProgram $script:NodeExe @($script:Wrangler,'deploy','--config',$script:Config,'--keep-vars'))
+ $script:Checks+='deployed'
+ $script:Deployed=$true
+ Test-WorldSite "https://$site"
+ Write-Host 'Save this address for future sessions. Use Account > Email a sign-in link on this browser. The link is single use and expires in 10 minutes.'
+ if(Confirm-World 'Open the website for a real sign-in test?'){Start-Process "https://$site/"}
+}
+function Write-Plain([string]$Path,[string]$Value) {
+ [IO.File]::WriteAllText($Path,$Value,[Text.UTF8Encoding]::new($false))
+}
+function Write-Distribution {
+ $dest=Join-Path $script:Base 'public/distribution.json'
+ Write-Plain $dest ([ordered]@{cloud=$script:Cloud;repo=$script:Repo}|ConvertTo-Json -Compress)
+}
+function Expand-World {
+ Set-WorldStep 'Check and unpack the bundled release' 'EXTRACT'
+ Add-Type -AssemblyName System.IO.Compression.FileSystem
+ $data=Read-WorldPayload
+ $hasher=[Security.Cryptography.SHA256]::Create()
+ try{$digest=[BitConverter]::ToString($hasher.ComputeHash($data)).Replace('-','')}finally{$hasher.Dispose()}
+ if($digest -ne $script:PayloadSHA){throw 'Damaged bundle'}
+ [void][IO.Directory]::CreateDirectory($script:Root)
+ [void][IO.Directory]::CreateDirectory((Join-Path $script:Root '.setup'))
+ $temp=Join-Path $script:Root ([guid]::NewGuid().ToString('N'))
+ [void][IO.Directory]::CreateDirectory($temp)
+ $archive=Join-Path $temp 'bundle.zip'
+ $files=Join-Path $temp 'files'
+ $work=Join-Path $temp 'stage'
+ try{
+  [IO.File]::WriteAllBytes($archive,$data)
+  [IO.Compression.ZipFile]::ExtractToDirectory($archive,$files)
+  if($Mode -ne 'Local'){[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $files 'Worldavourous-Source.zip'),$work)}
+  Copy-Item -LiteralPath $script:Self -Destination (Join-Path $files 'Install-Worldavourous.ps1')
+  $sums="# Worldavourous $script:Release`n"
+  foreach($f in (Get-ChildItem -LiteralPath $files -File|Sort-Object Name)){
+   $sums+=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$f.Name+"`n"
+  }
+  Write-Plain (Join-Path $files 'SHA256SUMS.txt') $sums
+  if($Mode -eq 'Local'){
+   $cache=Join-Path $script:Root ('.setup/launch-'+$digest.Substring(0,16))
+   if(!(Test-Path -LiteralPath $cache)){[IO.Directory]::Move($files,$cache)}
+   foreach($file in ($sums.Split([char]10))){
+    if($file -match '^([a-f0-9]{64})  (.+)$'){
+     if((Get-FileHash -LiteralPath (Join-Path $cache $Matches[2])).Hash -ne $Matches[1]){throw 'Recheck your local server cache'}
+    }
+   }
+   $script:LaunchFile=Join-Path $cache 'Worldavourous-Server-x64.exe'
+   $script:Checks+='bundle'
+   return
+  }
+  [IO.Directory]::Move($files,(Join-Path $work 'public/downloads'))
+  Write-Plain (Join-Path $work '.worldavourous-release') $digest
+  $target=Join-Path $script:Root '.setup/target.json'
+  if(Test-Path -LiteralPath $target){
+   Copy-Item -LiteralPath $target -Destination (Join-Path $work $script:Config)
+   $url=(Get-Content -LiteralPath $target -Raw | ConvertFrom-Json).vars.ORIGIN
+   if($url -match '^https://[a-z0-9.-]+$'){$script:Cloud="$url/"}
+  }
+  $repoFile=Join-Path $script:Root '.setup/github.txt'
+  if(Test-Path $repoFile){$script:Repo=(Get-Content $repoFile -Raw).Trim()}
+  if(Test-Path -LiteralPath $script:Base){
+   if(!(Test-Path -LiteralPath (Join-Path $script:Base '.worldavourous-release'))){throw 'Unrecognised existing directory'}
+   $old=Join-Path $script:Root ('.setup/before-'+[DateTime]::UtcNow.Ticks)
+   [IO.Directory]::Move($script:Base,$old)
+   if($Mode -in @('Both','Deploy','Check') -and (Test-Path (Join-Path $old 'node_modules'))){
+    [IO.Directory]::Move((Join-Path $old 'node_modules'),(Join-Path $work 'node_modules'))
+   }
+   Write-Host "Previous source files kept in $old. Remove old before-* backups when no longer needed."
+  }
+  [IO.Directory]::Move($work,$script:Base)
+ }finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Force -Recurse}}
+ Write-Distribution
+ Write-Host "Source and downloads are in $script:Base"
+ $script:Checks+='bundle'
+}
+function Initialize-GitTools {
+ Set-WorldStep 'Git and GitHub CLI' 'GIT'
+ foreach($cmd in @('git','gh')){
+  if(!(Get-Command $cmd -CommandType Application -ErrorAction SilentlyContinue)){
+   $package=if($cmd -eq 'git'){'Git.Git'}else{'GitHub.cli'}
+   if(!$script:WindowsPlatform -or !(Get-Command winget -ErrorAction SilentlyContinue)){throw 'Missing Git tools'}
+   if(!(Confirm-World "Install $package using winget for GitHub publishing?")){throw 'Git tools declined'}
+   & winget install --exact --id $package --source winget
+   if($LASTEXITCODE -ne 0){throw 'Tool installation failed'}
+   $env:Path+=";$env:ProgramFiles\Git\cmd;$env:ProgramFiles\GitHub CLI"
+  }
+ }
+ $script:GitExe=(Get-Command git -CommandType Application|Select-Object -First 1).Source
+ $script:GhExe=(Get-Command gh -CommandType Application|Select-Object -First 1).Source
+ Write-Host 'GitHub CLI handles authentication. Authorise it in your browser if asked. Never type passwords or paste tokens into this installer.'
+ [void](Invoke-WorldProgram $script:GhExe @('auth','status','--hostname','github.com') -AllowFailure)
+ if($script:LastExit -ne 0){
+  & $script:GhExe auth login --hostname github.com --web --git-protocol https
+  if($LASTEXITCODE -ne 0){throw 'GitHub sign-in failed'}
+ }
+ $script:Login=(Invoke-WorldProgram $script:GhExe @('api','user','--jq','.login')).Trim()
+ if($script:Login -notmatch '^[a-z0-9-]+$'){throw 'Unexpected account'}
+ Write-Host "GitHub identity: $script:Login"
+ $script:Checks+='github-login'
+}
+function Invoke-RepoGit([string[]]$Options) {
+ return Invoke-WorldProgram $script:GitExe (@('-c','credential.helper=','-c','credential.https://github.com.helper=!gh auth git-credential','-c','core.autocrlf=false')+$Options)
+}
+function Choose-WorldRepo {
+ Initialize-GitTools
+ Set-WorldStep 'Choose a dedicated repository' 'SYNC'
+ $owner=$script:Login
+ $name='Worldavourous'
+ if($script:Repo -match '^https://github.com/([a-z0-9-]+)/([a-z0-9][a-z0-9_.-]*)$'){$owner=$Matches[1];$name=$Matches[2]}
+ $owners=@($owner,'themaptable-prog',$script:Login) | Select-Object -Unique
+ $opts=@($owners)+@('Other organisation')
+ $index=Read-WorldMenu 'Who will own the code and downloads? You need write access.' $opts
+ if($index -eq $opts.Count-1){$owner=Read-WorldValue 'GitHub organisation login' '' '^[a-z0-9-]{1,39}$'}else{$owner=$opts[$index]}
+ $name=Read-WorldValue 'Dedicated repository name. Use the same one for later updates' $name '^[a-z0-9][a-z0-9_.-]{0,99}$'
+ $script:Slug="$owner/$name"
+ $script:Repo="https://github.com/$script:Slug"
+ Write-Distribution
+ $meta=Invoke-WorldProgram $script:GhExe @('api',"repos/$script:Slug") -AllowFailure
+ $script:CreateRepo=$false
+ if($script:LastExit -ne 0){
+  if($meta -notmatch '404|Not Found'){throw 'Unable to read repo'}
+  Write-Host "Could not see $script:Repo. Check the account before creating a repository."
+  $a=Read-WorldMenu 'Repository visibility for new code and downloads' @('Cancel','Public - visible to everyone','Private - Pages may require a paid plan')
+  if($a -eq 0){return $false}
+  $script:Visibility=@('','public','private')[$a]
+  $script:CreateRepo=$true
+ }else{
+  $info=$meta|ConvertFrom-Json
+  $script:Visibility=if($info.private){'private'}else{'public'}
+  if($info.archived -or $info.fork -or $info.full_name -ne $script:Slug){throw 'Select a dedicated, writable repository'}
+ }
+ $script:Pages=Confirm-World 'Publish the interactive site from /docs with GitHub Pages? Treat the site and downloads as public.'
+ Write-Host "Target: $script:Repo ($script:Visibility)   Create new: $script:CreateRepo   Enable Pages: $script:Pages"
+ Write-Host 'Synchronises this bundled release to docs/ and source/ on the default branch. It does not publish local edits, worlds, login details, or live configuration. Existing readers of a Pages site may see changes even if you skip Pages settings.'
+ return (Confirm-World 'Approve this GitHub sync and the selected visibility?')
+}
+function Sync-WorldRepo {
+ Set-WorldStep 'Sync approved GitHub release' 'SYNC'
+ if($script:CreateRepo){
+  [void](Invoke-WorldProgram $script:GhExe @('repo','create',$script:Slug,"--$script:Visibility"))
+  $script:Checks+='repo-created'
+ }
+ $meta=(Invoke-WorldProgram $script:GhExe @('api',"repos/$script:Slug"))|ConvertFrom-Json
+ $branch=$meta.default_branch
+ if(!$branch){$branch='main'}
+ if($branch -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._/-]*$' -or $meta.full_name -ne $script:Slug -or ($meta.private -ne ($script:Visibility -eq 'private'))){throw 'Check repository details'}
+ $clone=Join-Path $script:Root ('.setup/git-'+[guid]::NewGuid().ToString('N'))
+ try{
+  [void](Invoke-RepoGit @('clone','--depth','1',"$script:Repo.git",$clone))
+  $tracked=Invoke-RepoGit @('-C',$clone,'ls-files','--stage')
+  if($tracked -match '(?m)^(120000|160000) '){throw 'Links or submodules are not supported'}
+  if($tracked.Trim() -and !(Test-Path -LiteralPath (Join-Path $clone '.worldavourous-site'))){
+   Write-Host 'This repository already contains unrelated files. Select a new empty repository.' -ForegroundColor Yellow
+   throw 'Unmanaged repository'
+  }
+  if(!$tracked.Trim()){[void](Invoke-RepoGit @('-C',$clone,'symbolic-ref','HEAD',"refs/heads/$branch"))}
+  $stamp=Join-Path $clone '.worldavourous-site'
+  $doc=Join-Path $clone 'docs'
+  $src=Join-Path $clone 'source'
+  if(Test-Path -LiteralPath $stamp){
+   if((Get-Content -LiteralPath $stamp -Raw).Trim() -ne 'Worldavourous managed release 1'){throw 'Unknown marker'}
+   Write-Host "Regenerating the managed docs/ and source/ on $branch. Manual changes in these two release folders will be replaced. Earlier versions remain in Git history."
+   if(!(Confirm-World 'Replace those managed folders with this release?')){Write-Host 'GitHub sync cancelled.';return}
+   foreach($p in @($doc,$src)){if(Test-Path -LiteralPath $p){Remove-Item -Recurse -Force -LiteralPath $p}}
+  }
+  Write-Plain $stamp 'Worldavourous managed release 1'
+  Copy-Item -LiteralPath (Join-Path $script:Base 'public') -Destination $doc -Recurse -Force
+  Write-Plain (Join-Path $doc '.nojekyll') ''
+  Write-Plain (Join-Path $doc '.gitattributes') "downloads/* -text`n"
+  [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $doc 'downloads/Worldavourous-Source.zip'),$src)
+  [void](Invoke-RepoGit @('-C',$clone,'add','-f','-A','--','docs','source','.worldavourous-site'))
+  $changes=Invoke-RepoGit @('-C',$clone,'status','--porcelain')
+  if($changes.Trim()){
+   [void](Invoke-RepoGit @('-C',$clone,'-c',"user.name=$script:Login",'-c',"user.email=$script:Login@users.noreply.github.com",'commit','-m',"Publish Worldavourous $script:Release"))
+   [void](Invoke-RepoGit @('-C',$clone,'push','origin',"HEAD:refs/heads/$branch"))
+   Write-Host "Pushed $script:Repo on branch $branch." -ForegroundColor Green
+  }else{Write-Host 'GitHub already has this release.'}
+  $script:Pushed=$true
+  Write-Plain (Join-Path $script:Root '.setup/github.txt') $script:Repo
+  $script:Checks+='github-sync'
+ }finally{if(Test-Path -LiteralPath $clone){Remove-Item -LiteralPath $clone -Recurse -Force}}
+ if(!$script:Pages){return}
+ Set-WorldStep 'Set GitHub Pages source and check status' 'PAGES'
+ $api="repos/$script:Slug/pages"
+ $resp=Invoke-WorldProgram $script:GhExe @('api',$api) -AllowFailure
+ $method='POST'
+ if($script:LastExit -eq 0){
+  $obj=$resp|ConvertFrom-Json
+  if($obj.source.branch -eq $branch -and $obj.source.path -eq '/docs' -and $obj.build_type -ne 'workflow'){$method=''}
+  elseif(Confirm-World "Replace current Pages publishing settings with $branch /docs?"){$method='PUT'}else{return}
+ }elseif($resp -notmatch '404|Not Found'){throw 'Pages access failed'}
+ if($method){
+  $body=Join-Path $script:Root '.setup/pages.json'
+  Write-Plain $body (@{build_type='legacy';source=@{branch=$branch;path='/docs'}}|ConvertTo-Json)
+  [void](Invoke-WorldProgram $script:GhExe @('api',$api,'--method',$method,'--input',$body))
+ }
+ $status=(Invoke-WorldProgram $script:GhExe @('api',$api))|ConvertFrom-Json
+ Write-Host "GitHub Pages: $($status.html_url)  Status: $($status.status)"
+ if($status.status -eq 'errored'){throw 'Pages build failed'}
+ Write-Host 'Building may take several minutes. Check the Pages deployment under Actions before distributing the link.'
+ $script:Checks+='pages-configured'
+}
+$failed=$false
+$entered=$false
+$oldGh=$env:GH_HOST
+$env:GH_HOST='github.com'
+try{
+ Write-Host "Worldavourous $script:Release | Setup and recovery" -ForegroundColor Cyan
+ if($Mode -eq 'Menu'){
+  $choice=Read-WorldMenu 'What would you like to do?' @('Start or install the Windows server','Publish or update Cloudflare and GitHub','Publish or update Cloudflare only','Sync GitHub and optionally enable Pages','Extract source and downloads only','Test the app and compile without publishing','Check a Cloudflare deployment','Exit')
+  if($choice -eq 7){return}
+  $Mode=@('Local','Both','Deploy','GitHub','Extract','Check','Doctor')[$choice]
+ }
+ if($Offline -and $Mode -in @('Deploy','Both','GitHub','Doctor')){throw 'Network required'}
+ if($Mode -eq 'Doctor'){
+  Set-WorldStep 'Find configured hostname' 'DNS'
+  $site='worldavourous.themaptable.com'
+  $target=Join-Path $script:Root '.setup/target.json'
+  if(Test-Path $target){$site=([uri](Get-Content -Raw $target | ConvertFrom-Json).vars.ORIGIN).Host}
+  $site=Read-WorldValue 'Hostname to check without https or path' $site '^([a-z0-9-]+\.)+[a-z]{2,63}$'
+  Test-WorldSite "https://$site"
+ }else{
+  Expand-World
+  if($Mode -ne 'Local'){Push-Location -LiteralPath $script:Base;$entered=$true}
+  if($Mode -eq 'Local'){
+   Set-WorldStep 'Windows server' 'LOCAL'
+   if(!$script:WindowsPlatform){throw 'Requires Windows'}
+   Start-Process -FilePath $script:LaunchFile
+   Write-Host 'Choose 2 in the server window to enable browser startup, or 1 to run once.'
+  }
+  if($Mode -in @('Both','GitHub')){
+   if(!(Choose-WorldRepo)){Write-Host 'Cancelled before publishing.';return}
+  }
+  if($Mode -in @('Both','Check','Deploy')){
+   Initialize-WorldNode
+   Install-WorldTools
+   Test-WorldBuild 'wrangler.json'
+   if($Mode -ne 'Check'){Publish-WorldApp}
+  }
+  if($Mode -in @('Both','Deploy') -and !$script:Deployed){return}
+  if($Mode -in @('Both','GitHub')){Sync-WorldRepo;if(!$script:Pushed){return}}
+ }
+ Show-WorldReport 'OK'
+}catch{
+ $failed=$true
+ Write-Host ("Stopped at "+$script:Step) -ForegroundColor Red
+ Write-Host $script:Hints[$script:Reason] -ForegroundColor Yellow
+ Write-Host ("Local detail (do not share): line "+$_.InvocationInfo.ScriptLineNumber+" / "+$_.Exception.GetType().Name)
+ if($script:Deployed){Write-Host 'Cloudflare accepted the deployment. Run Doctor to confirm its status.'}
+ if($script:Pushed){Write-Host 'The repository is synced. Check the Pages deployment separately.'}
+ Show-WorldReport $script:Reason
+}finally{
+ $env:GH_HOST=$oldGh
+ $env:WRANGLER_SEND_METRICS=$oldMetrics
+ $env:WRANGLER_HIDE_BANNER=$oldBanner
+ if($entered){Pop-Location}
+}
+if($failed){exit 1}
+
+# Binary release follows. The SHA-256 check runs before extraction.
+<#WORLDAVOUROUS_RELEASE
+BUNDLE_DATA
+#>

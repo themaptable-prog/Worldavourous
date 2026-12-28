@@ -9,7 +9,7 @@ const root=fileURLToPath(new URL('../public/',import.meta.url))
 const server=createServer(async(req,res)=>{
  try{
   if(req.headers.host!==host+':'+port||req.method!=='GET')throw Error()
-  const p=req.url==='/'?'index.html':req.url.slice(1)
+  const path=req.url.split('?')[0];const p=path==='/'?'index.html':path.slice(1)
   if(!/^(art\/)?[\w-]+(\.min)?\.[a-z]+$/.test(p)||!Object.hasOwn(types,extname(p)))throw Error()
   const data=await readFile(root+p)
   res.writeHead(200,{'Content-Type':types[extname(p)],'Cache-Control':'no-cache','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff'});res.end(data)

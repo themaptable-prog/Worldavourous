@@ -166,7 +166,7 @@ function closePeek() {
   $("peek").hidden = true;
 }
 function closeSide() {
-  if (live && !live.host || !S) return;
+  if (live && !live.host || !S || $("grid").classList.contains("portal")) return;
   $("grid").className = "grid";
 }
 function drawer(k) {
@@ -190,7 +190,7 @@ function go(i, b = "", q = term, m = "Build") {
 }
 function nav() {
   let player2 = mode === "Player";
-  $("left").innerHTML = '<div class="world row between"><div><div class="kicker">' + (player2 ? "Player preview" : "Universe") + '</div><button class="book" onclick="libraryView()">' + esc(S.name) + " ▾</button></div>" + btn("", "closeSide()", "close", "mobile left", "Close menu") + "</div>" + (player2 ? '<div class="sub">Only released handouts are listed in this rehearsal.</div>' : '<div class="search">' + icon("search") + '<input aria-label="Search the universe" id="query" placeholder="Find anything…" oninput="query=this.value;list()" value="' + esc(query) + '"><small>/</small></div>') + '<div id="list"></div><div class="foot stack">' + (player2 ? "" : btn("New record", "editRecord(true)", "plus", "outline")) + btn("Universes & backups", "libraryView()", "book", "record") + btn("Account & devices", "account()", "Person", "record") + btn("Connected tools", "integrations()", "link", "record") + "<small>Worldavourous · v2026.12.28.2</small></div>";
+  $("left").innerHTML = '<div class="world row between"><div><div class="kicker">' + (player2 ? "Player preview" : "Universe") + '</div><button class="book" onclick="libraryView()">' + esc(S.name) + " ▾</button></div>" + btn("", "closeSide()", "close", "mobile left", "Close menu") + "</div>" + (player2 ? '<div class="sub">Only released handouts are listed in this rehearsal.</div>' : '<div class="search">' + icon("search") + '<input aria-label="Search the universe" id="query" placeholder="Find anything…" oninput="query=this.value;list()" value="' + esc(query) + '"><small>/</small></div>') + '<div id="list"></div><div class="foot stack">' + (player2 ? "" : btn("New record", "editRecord(true)", "plus", "outline")) + btn("Universes & backups", "libraryView()", "book", "record") + btn("Account & devices", "account()", "Person", "record") + btn("Setup & downloads", "openSetup()", "tune", "record") + btn("Connected tools", "integrations()", "link", "record") + "<small>Worldavourous · v2026.12.28.3</small></div>";
   list();
 }
 function list() {

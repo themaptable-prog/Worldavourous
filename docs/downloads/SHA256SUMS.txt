@@ -1,0 +1,5 @@
+# Worldavourous 2026.12.28.3
+444b6ca0fd79088f58fee962f2500b971fc30ddff1e45aadc40b666019a69b9a  install-phone.sh
+66d72a788b3d443bdf6f32256436c8d57f1e5b547f4ea7925cac56bdc2bfa956  Install-Worldavourous.ps1
+759164aa367cc2280a2bed28db04575eca20424b2f86f7b62136549d1cc96a0a  Worldavourous-Server-x64.exe
+c5e3aa24cc90de8e759bf5cc49c2a0b8fb3b84ec7c0019d0e43187accfda5635  Worldavourous-Source.zip

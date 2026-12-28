@@ -13,8 +13,8 @@ function sandbox(){
 }
 test('app shell and service worker only cache shipped static assets',()=>{
  const s=src('index.html')
- for(const m of s.matchAll(/(?:href|src)="(\/[^"]+)"/g))assert.ok(existsSync('public'+m[1]),m[1])
- const paths=vm.runInNewContext(src('sw.js')+';paths',{self:{addEventListener(){}}})
+ for(const m of s.matchAll(/(?:href|src)="\.?(\/[^"]+)"/g))assert.ok(existsSync('public'+m[1]),m[1])
+ const paths=vm.runInNewContext(src('sw.js')+';paths',{URL,self:{registration:{scope:'https://example.org/Worldavourous/'},addEventListener(){}}})
  for(const p of paths){assert.ok(!p.startsWith('/api'));assert.ok(existsSync('public'+p))}
  for(const f of readdirSync('public').filter(f=>f.endsWith('.js')))new vm.Script(src(f))
 })
@@ -71,4 +71,15 @@ test('media bytes deduplicate and restore with release snapshots',()=>{
  run("var packed=packVault([{asset:'data:image/png;base64,AAAA'},{image:'data:image/png;base64,AAAA'}])")
  assert.equal(run('JSON.parse(packed).files.length'),1)
  assert.equal(run('unpackVault(JSON.parse(packed))[1].image'),'data:image/png;base64,AAAA')
+})
+test('offline world deep links reuse only the correct project shell',async()=>{
+ const listeners={},scope='https://test.example/Worldavourous/'
+ const self={registration:{scope},addEventListener(k,listener){listeners[k]=listener}}
+ const caches={open:async()=>({match:async x=>x})}
+ vm.runInNewContext(src('sw.js'),{self,location:new URL(scope),URL,caches})
+ for(const [url,expected] of [[scope+'?home#/u/test/Build/1',scope],[scope+'index.html?setup',scope],[scope+'downloads/install-phone.sh',undefined],[scope+'api/me',undefined],['https://test.example/other/',undefined]]){
+  let answer
+  listeners.fetch({request:{url,method:'GET'},respondWith(v){answer=v}})
+  assert.equal(await answer,expected)
+ }
 })

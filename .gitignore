@@ -6,3 +6,8 @@ wrangler.live.json
 .setup/
 *.wvault
 *.log
+
+dist/
+public/downloads/
+public/distribution.json
+__pycache__/
