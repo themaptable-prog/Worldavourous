@@ -1,6 +1,8 @@
-# Worldavourous · v2026.12.28.3
+# Worldavourous · v2026.12.29.1
 
 A local-first campaign notebook, atlas, world workshop and live handout service. This is a first runnable release for a private playtest. Source, artwork and launchers are included. No Cloudflare account credentials or pre-existing campaign files are included.
+
+See [the upgrade and campaign guide](RELEASE.md) for this version. The fixed-destination owner upgrade is distributed separately.
 
 ## First launch
 
@@ -43,8 +45,8 @@ Use arrow keys and Enter or select a number. Approvals default to No. Where a va
 - **Build** keeps the current entry between the universe list and reference desk. Use **New record** for towns, people, regions, nations, families, faiths, items, rules, magic, services and more. Answer selected prompts in **Develop** or choose free writing. Unanswered prompts create no blocks.
 - Hover words to see up to three references. Click or tap to inspect the full list, including plain words. Search with / outside an input. Record names and aliases of several words are also indexed. Select a category or tag, switch to repeated mentions, or adjust title, common tag and frequency weights. The editor previews matches as you type. Saving a block refreshes the affected record. The index records first use and word positions. Archiving the original record removes its first-use pointer. A rebuild after that can move first use to the earliest surviving record.
 - **Connect** adds directional relationships. **Claims** separates what is believed from the DM’s assessment and evidence. **Timeline** uses numeric days and distinguishes plans from committed outcomes. **Archive** removes a record from active data. There are eight content undo steps, not a permanent bin. Undo does not reverse grants. Restore or update them separately.
-- **Atlas** accepts local map images. Tap to place a pin and write a private note. The linked entry can hold text, images, sound and video. Removing the pin leaves its written note. To release a map, attach an independently safe image. Do not share a master image with secret labels.
-- **Workshop** includes population, travel, supply pressure, a linked settlement outline, a goods and services ledger, a recurring supply route and a session poll. Model one active recurring route at a time. Check the preview before posting. Closing stock carries into the next period. The entries are planning estimates. Descriptive relationships and the individual ledger do not automatically simulate the whole economy. The DM writes consequences and history.
+- **Atlas** accepts local map images. Tap to place a pin and write a private note. The linked entry can hold text, images, sound and video. Removing the pin leaves its written note. Use Player edition to generate a separate chart from approved labels and drawings. Do not share a master image with secret labels.
+- **Workshop** includes population, travel, supply pressure, a linked settlement outline, a goods and services ledger, a recurring supply route and a session poll. For multiple routes use Studio → Economy. Check the preview before posting. Closing stock carries into the next period. The entries are planning estimates. Descriptive relationships and the individual ledger do not automatically simulate the whole economy. The DM writes consequences and history.
 - **Appearance** pairs Dark with Tideglass, Light with Willowreach, Parchment with Sunroad and Celestial with Nightfall. All use the enhanced Moonbook icon.
 - **Connected tools** reserves space for TableVeil and D&D Beyond / Wizards. These controls are informational. There is no external authorisation, import or sync.
 
@@ -61,7 +63,7 @@ Use arrow keys and Enter or select a number. Approvals default to No. Where a va
 
 ## Storage and privacy
 
-The app caches its static files for offline startup. Each browser stores its local database encrypted with a non-exportable AES-GCM key in IndexedDB. This transparently unlocks when the browser opens the app. Someone with access to that unlocked browser can open the local worlds, even after online sign-out. Use separate OS or browser profiles on shared devices. Do not give players the author’s browser as a guest display.
+The app caches its static files for offline startup. Each browser stores its local database encrypted with a non-exportable AES-GCM key in IndexedDB. Enable the optional library passphrase to require an unlock when the app opens. Someone with access to that unlocked browser can open the local worlds, even after online sign-out. Use separate OS or browser profiles on shared devices. Do not give players the author’s browser as a guest display.
 
 Universe backups use a fresh salt, PBKDF2-SHA256 with 600,000 iterations, and AES-256-GCM. Use a unique passphrase of 12 or more characters and save it separately. Test restoration. Backups include private content and release history. Restore creates an independent copy with earlier releases archived and no active audience. Personal journals and profile names are local to the device and outside universe backups. Online account deletion removes service membership, pending login challenges, devices, and that account’s local profile and journal here. It does not erase other devices, offline universes or other people's copies.
 

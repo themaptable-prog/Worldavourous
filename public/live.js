@@ -69,7 +69,7 @@ async function revoke(i) {
   try {
     let d = me.devices[i];
     await api("revoke", { did: d.did });
-    if (d.did === me.did) disconnect();
+    if (d.did === me.did){disconnect();if(lockSalt){await lockNow();return}}
     await identity();
     account();
     if (S) header();
@@ -137,11 +137,11 @@ function wire(msg) {
   if (live?.ws.readyState === 1) live.ws.send(JSON.stringify(msg));
 }
 function connect(host = true) {
-  if (!me) return account();
+  if (!me&&!bridgeClient) return account();
   let [, room, token, pub, focus] = joining.split("/");
   disconnect();
   dismiss();
-  let ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/api/live");
+  let ws = bridgeClient||new WebSocket(location.origin.replace(/^http/, "ws") + "/api/live");
   const l = live = { host, ws, keys: nacl.box.keyPair(), room, focus, peers: {}, tokens: {}, inbox: [], receive: [], role: "", poll: [], status: "Connecting…", last: Date.now() };
   const pk = hex(l.keys.publicKey);
   if (!host) {
@@ -181,17 +181,18 @@ function connect(host = true) {
       if (m.op === "request") {
         const inv = l.tokens[m.token];
         if (!inv || inv.role !== m.role) return wire({ op: "remove", id: m.id });
-        l.peers[m.id] = { id: m.id, uid: m.uid, pub: m.pub, role: m.role, label: inv.label || "Player " + m.uid.slice(0, 6), seq: 0, read: 0, ok: false };
+        l.peers[m.id] = { id: m.id, uid: m.uid, named:inv.named,token:m.token,pub: m.pub, role: m.role, label: inv.label || "Player " + m.uid.slice(0, 6), seq: 0, read: 0, ok: false };
         toast("Admission request · open Run");
       }
       if (m.op === "ready") {
         const p = l.peers[m.id];
         p.ok = true;
+        if(p.named)delete l.tokens[p.token];
         S.people[p.uid] = p.label;
         names = Object.keys(S.people);
         person = p.uid;
         save();
-        sync(p);
+        sync(p);if(live.slots)sendBox(p,{type:"slots",slots:live.slots});
       }
       if (m.op === "left") delete l.peers[m.id];
       if (m.op === "box") {
@@ -247,6 +248,8 @@ function unpack(k, data) {
       live.controls = msg.controls;
       sendBox(p, { type: "ack", rev: msg.rev });
     }
+    if(msg.type==="receipt"){toast(msg.text);return}
+    if(msg.type==="role"&&availableRoles.includes(msg.role))live.role=msg.role
     if (msg.type === "slots") live.poll = msg.slots;
     guestScreen();
     return;
@@ -258,17 +261,17 @@ function unpack(k, data) {
     return;
   }
   if (msg.type === "vote" && ["Yes", "No", "Maybe"].includes(msg.vote)) {
-    const d = S.dates.find((d2) => d2.when === msg.when);
+    const d = live.slots?.includes(msg.when)&&S.dates.find((d2) => d2.when === msg.when);
     if (d) {
       d.votes[p.uid] = msg.vote;
       save();
-      toast("Availability received");
+      toast("Availability received");sendBox(p,{type:"receipt",text:"Host recorded "+msg.vote});
     }
   }
   if (msg.type === "note" && typeof msg.text === "string" && msg.text.length <= 1500) {
     live.inbox.unshift({ author: p.label, text: msg.text, role: p.role });
     live.inbox.length = Math.min(100, live.inbox.length);
-    toast("New submission in Run");
+    toast("New submission in Run");sendBox(p,{type:"receipt",text:"Submitted for review"});
   }
   if (msg.type === "reveal" && p.role === "DM" && latest().some((e) => e.group === msg.group && e.delegate && e.state === "Prepared")) change(msg.group, "Released", p.uid);
   if (msg.type === "end" && p.role === "Host") return disconnect("Session ended by delegated host");
@@ -285,7 +288,7 @@ function broadcast() {
 }
 function sendPoll() {
   if (!live?.host) return alert("Start hosting from Run first.");
-  for (let p of Object.values(live.peers)) if (p.ok) sendBox(p, { type: "slots", slots: S.dates.map((d) => d.when) });
+  live.slots=S.dates.map(d=>d.when);for (let p of Object.values(live.peers)) if (p.ok) sendBox(p, { type: "slots", slots: S.dates.map((d) => d.when) });
   toast("Available times sent");
 }
 function inviteDialog() {
@@ -300,15 +303,18 @@ function clearInvites() {
   toast("Pending links revoked");
 }
 async function invite() {
-  const el = $("inviteResult");
+  const el = $("inviteResult"),token = hex(rng(32));
   try {
-    const token = hex(rng(32)), email = $("addr").value.trim(), role = $("role").value, hostKey = hex(live.keys.publicKey);
-    live.tokens[token] = { role, label: $("seat").value.trim() };
+    const email = $("addr").value.trim(), role = $("role").value, hostKey = hex(live.keys.publicKey);
+    live.tokens[token] = { role, named:!!email, at:Date.now(), label: $("seat").value.trim() };
     el.textContent = "Preparing…";
-    await api("invite", { room: live.room, token, email, role, hostKey });
+    try{await (bridgeClient?bridgeInvite:api)("invite", { room: live.room, token, email, role, hostKey })}
+    catch(error){if(live)delete live.tokens[token];throw error}
+    if(!live)return
+    if(email&&mode==="Run")$("main").innerHTML=run()
     if (email) el.textContent = "Invitation accepted by email service.";
     else {
-      lastLink = location.origin + "/#join/" + live.room + "/" + token + "/" + hostKey;
+      lastLink = (bridgeClient?cloudOrigin:location.origin) + "/#join/" + live.room + "/" + token + "/" + hostKey;
       el.innerHTML = '<textarea readonly rows="4">' + lastLink + "</textarea>" + btn("Copy invite", "copyLink(lastLink)", "link", "outline");
       if (mode === "Run") $("main").innerHTML = run();
     }
@@ -326,7 +332,7 @@ async function copyLink(link) {
 }
 function hostPanel() {
   if (!live?.host) return '<div class="box row between wrap"><div><h3>Live table</h3><small>Access lasts only while you are connected.</small></div>' + btn(me ? "Start hosting" : "Sign in to host", me ? "connect()" : "account()", "run", "primary") + btn("Join session", "pasteLink()", "link", "outline") + "</div>";
-  return '<div class="box stack"><div class="row between wrap"><h3>' + esc(live.status) + "</h3>" + (live.room ? btn("Invite", "inviteDialog()", "plus", "primary") : "") + btn("End room", "disconnect()", "close", "warn") + "</div><small>Compare the displayed device code with each guest before admission. Returning seats regain all active grants for that account.</small>" + Object.values(live.peers).map((p) => "<div><b>" + esc(p.label) + "</b> · " + p.role + " · " + p.pub.slice(0, 12) + '<div class="minirow">' + (p.ok ? '<small id="ack' + p.id + '">' + (p.ack ? "Received " + p.ack : "Waiting for receipt") + "</small>" : btn("Admit", "wire({op:'accept',id:'" + p.id + "'})", "Person", "primary")) + btn(p.ok ? "Remove" : "Decline", "wire({op:'remove',id:'" + p.id + "'})", "close", "warn") + "</div></div>").join("") + live.inbox.map((n, i) => '<div class="box"><small>' + esc(n.author) + " · " + esc(n.role) + "</small><p>" + esc(n.text) + "</p>" + btn("Save to " + esc(rec().name), "acceptNote(" + i + ")", "plus", "outline") + "</div>").join("") + "</div>";
+  return '<div class="box stack"><div class="row between wrap"><h3>' + esc(live.status) + "</h3>" + (live.room ? btn("Invite", "inviteDialog()", "plus", "primary") : "") + btn("End room", "disconnect()", "close", "warn") + "</div><small>Compare the displayed device code with each guest before admission. Returning seats regain all active grants for that account.</small>" + Object.values(live.peers).map((p) => "<div><b>" + esc(p.label) + "</b> · " + p.role + " · " + p.pub.slice(0, 12) + '<div class="minirow">' + (p.ok ? '<small id="ack' + p.id + '">' + (p.ack ? "Received " + p.ack : "Waiting for receipt") + "</small>" : btn("Admit", "admitSeat('" + p.id + "')", "Person", "primary")) + (p.ok?btn("Role & access","seatAccess('"+p.id+"')","tune","outline"):"") + btn(p.ok ? "Remove" : "Decline", "wire({op:'remove',id:'" + p.id + "'})", "close", "warn") + "</div></div>").join("") + pendingControls() + live.inbox.map((n, i) => '<div class="box"><small>' + esc(n.author) + " · " + esc(n.role) + "</small><p>" + esc(n.text) + "</p>" + btn("Save to " + esc(rec().name), "acceptNote(" + i + ")", "plus", "outline") + "</div>").join("") + "</div>";
 }
 function acceptNote(i) {
   let n = live.inbox.splice(i, 1)[0];
@@ -343,7 +349,7 @@ function guestScreen() {
   $("left").innerHTML = $("right").innerHTML = "";
   $("head").innerHTML = brand() + '<div class="end">' + btn("Leave", "disconnect()", "close", "outline") + "</div>";
   let views = l.receive.slice().sort((a, b) => Number(b.ref === l.focus) - Number(a.ref === l.focus));
-  $("main").innerHTML = '<div class="sheet"><div class="kicker mint">' + esc(l.status) + "</div><h1>" + (l.role ? esc(l.role) + " · Live table" : "Requesting a seat") + "</h1>" + (l.role ? "<p>Only released material appears here. It leaves the screen when the connection ends.</p>" + btn("Private journal", "journal()", "book", "outline") + btn(l.role === "Player" ? "Send note" : "Propose content", "guestNote()", "edit", "outline") + (l.role === "Host" ? btn("End room for everyone", "wire({op:'end'})", "close", "warn") : "") + (l.controls || []).map((c) => btn("Reveal " + esc(c.title), 'wire({op:"reveal",group:' + Number(c.group) + "})", "eye", "outline")).join("") + l.poll.map((t, i) => '<div class="box">' + esc(new Date(t).toLocaleString()) + '<div class="minirow">' + ["Yes", "Maybe", "No"].map((v) => btn(v, "wire({op:'vote',when:live.poll[" + i + "],vote:'" + v + "'});toast('Vote sent')", "", "outline")).join("") + "</div></div>").join("") + '<input style="margin-top:16px" placeholder="Search shared material" aria-label="Search shared material" oninput="filterGuest(this.value)">' + (views.map((v) => '<section class="box guest"><h2>' + esc(v.title) + "</h2>" + v.blocks.map(renderHandout).join("") + "</section>").join("") || '<div class="box">Waiting for the first reveal.</div>') : "<p>Read the code above to your host.</p>") + "</div>";
+  $("main").innerHTML = '<div class="sheet"><div class="kicker mint">' + esc(l.status) + "</div><h1>" + (l.role ? esc(l.role) + " · Live table" : "Requesting a seat") + "</h1>" + (l.role ? "<p>Only released material appears here. It leaves the screen when the connection ends.</p>" + btn("Private journal", "journal()", "book", "outline") + btn(l.role === "Player" ? "Send note" : "Propose content", "guestNote()", "edit", "outline") + (l.role === "Host" ? btn("End room for everyone", "guestAction({type:'end'})", "close", "warn") : "") + (l.controls || []).map((c) => btn("Reveal " + esc(c.title), 'guestAction({type:"reveal",group:' + Number(c.group) + "})", "eye", "outline")).join("") + l.poll.map((t, i) => '<div class="box">' + esc(new Date(t).toLocaleString()) + '<div class="minirow">' + ["Yes", "Maybe", "No"].map((v) => btn(v, "guestAction({type:'vote',when:live.poll[" + i + "],vote:'" + v + "'})", "", "outline")).join("") + "</div></div>").join("") + '<input style="margin-top:16px" placeholder="Search shared material" aria-label="Search shared material" oninput="filterGuest(this.value)">' + (guestViews(views) || '<div class="box">Waiting for the first reveal.</div>') : "<p>Read the code above to your host.</p>") + "</div>";
 }
 function filterGuest(q) {
   document.querySelectorAll(".guest").forEach((e) => e.hidden = !norm(e.textContent).includes(norm(q)));
@@ -352,7 +358,7 @@ function guestNote() {
   let t = prompt("Short note or proposed change for the host, up to 1,500 characters");
   if (t) {
     sendBox(live.peers.host, { type: "note", text: t.slice(0, 1500) });
-    toast("Submitted for review");
+    toast("Waiting for host receipt");
   }
 }
 //! Only this projection crosses the live session boundary. No source IDs, tags or hidden siblings.
@@ -384,30 +390,33 @@ function seat() {
 }
 function release(group = null) {
   let e = latest().find((x) => x.group === group), r = e ? S.rows.find((x) => x.id === e.page) : rec();
-  reviewId = r.id;
+  reviewId = r?.id;
+  if (!r)return toast("This source was removed. Withdraw the snapshot or restore its record.");
   if (!r.blocks.length) return modal("No blocks yet", "<p>Write a block first.</p>" + btn("Add block", "editBlock(-1)", "plus", "primary"));
   if (!names.length) return modal("Choose your audience", "<p>Admit a player in Run or create a local seat for previewing handouts. Preview seats never become live accounts.</p>" + btn("Run a session", "dismiss();go(id,'',term,'Run')", "run", "primary") + btn("New preview seat", "dismiss();seat();if(names.length)release()", "Person", "outline"));
   const recipients = names.map((n, i) => '<label class="choice"><input type="checkbox" value="' + n + '" class="recipient" ' + (e?.who.includes(n) ? "checked" : "") + "><span>" + esc(labelFor(n)) + "<br><small>" + esc(n.slice(0, 6)) + " · " + (Object.values(live?.peers || {}).some((p) => p.ok && p.uid === n) ? "Live" : "Offline or preview") + "</small></span></label>").join("");
   const parts = r.blocks.map((b, i) => {
     let prev = e?.blocks.find((x) => x.id === b.id);
-    return '<div class="box"><label class="choice"><input type="checkbox" class="pick" ' + (prev ? "checked" : "") + "><span>" + esc(b.title) + " · <b>" + esc(b.k) + '</b></span></label><label>Released heading<input id="heading' + i + '" value="' + esc(prev?.title || b.title) + '"></label><label>Released excerpt · remove anything private<textarea rows="3" id="excerpt' + i + '">' + esc(prev?.text ?? b.text) + "</textarea></label>" + (prev ? btn("Use current source text", "loadCurrent(" + i + ")", "edit", "mini outline") : "") + (b.asset ? attachment(b) + '<label class="check"><input type="checkbox" id="send' + i + '">Send this complete original file including metadata</label>' : "") + "</div>";
+    return '<div class="box"><label class="choice"><input type="checkbox" class="pick" ' + (b.k==="DM only"?"disabled data-private=1":prev ? "checked" : "") + "><span>" + esc(b.title) + " · <b>" + esc(b.k) + '</b></span></label><label>Released heading<input id="heading' + i + '" value="' + esc(prev?.title || b.title) + '"></label><label>Released excerpt · remove anything private<textarea rows="3" id="excerpt' + i + '">' + esc(prev?.text ?? b.text) + "</textarea></label>" + (prev ? btn("Use current source text", "loadCurrent(" + i + ")", "edit", "mini outline") : "") + (b.asset ? attachment(b) + '<label class="check"><input type="checkbox" id="send' + i + '">Send this complete original file including metadata</label>' : "") + "</div>";
   }).join("");
-  modal(e ? "Amend release" : "Prepare reveal", field("Released page title", "safeTitle", e?.title || r.name) + '<div class="twocol">' + recipients + '</div><div class="row between"><b>Choose blocks</b>' + btn("Select page", 'document.querySelectorAll(".pick").forEach(x=>x.checked=true)', "", "outline") + "</div>" + parts + '<label class="check"><input id="delegate" type="checkbox" ' + (e?.delegate ? "checked" : "") + '>Allow admitted DMs to see this prepared title and trigger this reveal</label><label class="check"><input type="checkbox" id="reviewed">I checked every selected heading, excerpt and attachment for spoilers. Recipients could save copies.</label><p class="warn" id="problem"></p><div class="row wrap">' + (e?.state === "Released" ? "" : btn("Prepare only", "commitRelease(" + group + ",false)", "", "outline")) + btn(e?.state === "Released" ? "Apply changes" : "Reveal now", "commitRelease(" + group + ",true)", "eye", "primary") + "</div>");
+  modal(e ? "Amend release" : "Prepare reveal", field("Released page title", "safeTitle", e?.title || r.name) + '<div class="twocol">' + recipients + '</div><div class="row between"><b>Choose blocks</b>' + btn("Select non-private", 'document.querySelectorAll(".pick").forEach(x=>x.checked=!x.dataset.private);$("reviewed").checked=false;$("grantPreview").textContent="" ' , "", "outline") + "</div>" + '<label class="check warn"><input id="explicitPrivate" type="checkbox" onchange="togglePrivate(this)">Allow individual DM-only blocks for this review</label>'+parts+'<button class="outline" onclick="previewGrant()">Preview exact handout</button><div id="grantPreview"></div><label class="check"><input id="delegate" type="checkbox" ' + (e?.delegate ? "checked" : "") + '>Allow admitted DMs to see this prepared title and trigger this reveal</label><label class="check"><input type="checkbox" id="reviewed">I checked every selected heading, excerpt and attachment for spoilers. Recipients could save copies.</label><p class="warn" id="problem"></p><div class="row wrap">' + (e?.state === "Released" ? "" : btn("Prepare only", "commitRelease(" + group + ",false)", "", "outline")) + btn(e?.state === "Released" ? "Apply changes" : "Reveal now", "commitRelease(" + group + ",true)", "eye", "primary") + "</div>");
 }
 function loadCurrent(i) {
   let b = S.rows.find((r) => r.id === reviewId).blocks[i];
+  $('grantPreview').textContent='';$('reviewed').checked=false
   $("heading" + i).value = b.title;
   $("excerpt" + i).value = b.text;
 }
 function commitRelease(group, active) {
   let who = [...document.querySelectorAll(".recipient:checked")].map((c) => c.value), title = $("safeTitle").value.trim(), r = S.rows.find((r2) => r2.id === reviewId), blocks = [];
   r.blocks.forEach((b, i) => {
-    if (document.querySelectorAll(".pick")[i].checked) blocks.push({ id: b.id, title: $("heading" + i).value, text: $("excerpt" + i).value, ...$("send" + i)?.checked ? { asset: b.asset } : {} });
+    if (document.querySelectorAll(".pick")[i].checked && (b.k!=="DM only"||$("explicitPrivate").checked)) blocks.push({ id: b.id, title: $("heading" + i).value, text: $("excerpt" + i).value, ...$("send" + i)?.checked ? { asset: b.asset } : {} });
   });
   if (!title || !who.length || !blocks.length || !$("reviewed").checked) {
     $("problem").textContent = "Choose a title, audience and blocks, then confirm your review.";
     return;
   }
+  if($("explicitPrivate").checked&&!confirm("Review the private excerpts and attachments before sharing. Continue with this selection?"))return
   let entry = { who, title, blocks, page: r.id, group: group || Date.now(), ref: latest().find((x) => x.group === group)?.ref || uid(), delegate: $("delegate").checked, time: time(), actor: me?.uid || "Local owner", state: active ? "Released" : "Prepared" };
   S.history.push(entry);
   save();
@@ -425,7 +434,7 @@ function change(group, state, actor = me?.uid || "Local owner") {
   render();
 }
 function run() {
-  return '<div class="sheet"><div class="row between">' + menu() + '<span class="kicker acc">Session desk</span>' + side() + "</div><h1>" + esc(S.name) + "</h1>" + hostPanel() + '<div class="box stack"><h3>' + esc(rec().name) + '</h3><div class="minirow">' + btn("Prepare reveal", "release()", "eye", "primary") + btn("Add preview seat", "seat()", "Person", "outline") + btn("Session poll", "poll()", "History", "outline") + btn("Write session note", "editBlock(-1)", "edit", "outline") + '</div></div><h3 style="margin-top:25px">Releases</h3>' + latest().reverse().map((e) => '<div class="box stack"><div class="row between"><span class="kicker mint">' + e.state + "</span><small>" + esc(e.time) + "</small></div><h3>" + esc(e.title) + "</h3><small>" + e.who.map((n) => esc(labelFor(n))).join(", ") + "</small><p>" + e.blocks.map((b) => esc(b.title)).join(" · ") + '</p><div class="minirow">' + (e.state === "Prepared" ? btn("Reveal", "change(" + e.group + ",'Released')", "eye", "primary") : "") + (e.state !== "Withdrawn" ? btn("Amend", "release(" + e.group + ")", "edit", "outline") + btn("Withdraw", "change(" + e.group + ",'Withdrawn')", "close", "warn") : "") + (lastLink && e.state === "Released" ? btn("Copy player invitation to this page", "copyLink(lastLink+'/" + e.ref + "')", "link", "outline") : "") + "</div></div>").join("") + '<details class="box"><summary>Release history</summary>' + [...S.restoredHistory || [], ...S.history].reverse().map((e) => '<details class="foot"><summary>' + esc(e.time) + " · " + esc(e.state) + " · " + esc(e.title) + "</summary><small>By " + esc(e.actor) + " · For " + e.who.map((k) => esc(labelFor(k)) + " (" + esc(k.slice(0, 6)) + ")").join(", ") + "</small>" + e.blocks.map(renderHandout).join("") + "</details>").join("") + "</details></div>";
+  return '<div class="sheet"><div class="row between">' + menu() + '<span class="kicker acc">Session desk</span>' + side() + "</div><h1>" + esc(S.name) + "</h1>" + hostPanel() + sessionPanel() + '<div class="box stack"><h3>' + esc(rec().name) + '</h3><div class="minirow">' + btn("Prepare reveal", "release()", "eye", "primary") + btn("Add preview seat", "seat()", "Person", "outline") + btn("Session poll", "poll()", "History", "outline") + btn("Write session note", "editBlock(-1)", "edit", "outline") + '</div></div><h3 style="margin-top:25px">Releases</h3>' + latest().reverse().map((e) => '<div class="box stack"><div class="row between"><span class="kicker mint">' + e.state + "</span><small>" + esc(e.time) + "</small></div><h3>" + esc(e.title) + "</h3><small>" + e.who.map((n) => esc(labelFor(n))).join(", ") + "</small><p>" + e.blocks.map((b) => esc(b.title)).join(" · ") + '</p><div class="minirow">' + (e.state === "Prepared" ? btn("Reveal", "change(" + e.group + ",'Released')", "eye", "primary") : "") + (e.state !== "Withdrawn" ? btn("Amend", "release(" + e.group + ")", "edit", "outline") + btn("Withdraw", "change(" + e.group + ",'Withdrawn')", "close", "warn") : "") + (lastLink && e.state === "Released" ? btn("Copy player invitation to this page", "copyLink(lastLink+'/" + e.ref + "')", "link", "outline") : "") + "</div></div>").join("") + '<details class="box"><summary>Release history</summary>' + [...S.restoredHistory || [], ...S.history].reverse().map((e) => '<details class="foot"><summary>' + esc(e.time) + " · " + esc(e.state) + " · " + esc(e.title) + "</summary><small>By " + esc(e.actor) + " · For " + e.who.map((k) => esc(labelFor(k)) + " (" + esc(k.slice(0, 6)) + ")").join(", ") + "</small>" + e.blocks.map(renderHandout).join("") + "</details>").join("") + "</details></div>";
 }
 function player() {
   let rs = handouts(), r = rs.find((x) => x.id === id) || rs[0];

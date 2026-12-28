@@ -35,12 +35,12 @@ let names = [];
 const seed = [
   ["Greyhaven", "Town", "Salt Coast · Port town · 1,152 residents", "coast, salt, port", [
     ["The harbour", "Greyhaven sits where the Salt Road meets the sea. At low tide, the stone arches of the old bridge are high enough for Mara Vale to sail a salt barge beneath them.", "Public"],
-    ["Trade & influence", "The Lantern Guild controls the salt stores on the eastern quay. Each week, ten crates leave for Highmere along the Salt Road. The guild charges a second toll after dusk.", "Known to some"],
+    ["Trade & influence", "The Lantern Guild controls the salt stores on the eastern quay. Each week, ten units leave for Highmere along the Salt Road. The guild charges a second toll after dusk.", "Known to some"],
     ["The missing page", "Mara Vale keeps the original toll register under the floor of the Tidehouse. The Lantern Guild has been paying her to record empty barges as full.", "DM only"],
     ["If the party stays away", "By the next spring tide, the guild plans to buy the Tidehouse. Who would still have access to the register?", "DM only"]
   ]],
   ["Highmere", "Town", "Inland market · 64 km upriver", "trade, inland", [
-    ["Winter stores", "Highmere buys salt from Greyhaven to cure its winter catch. Fourteen crates are needed every week.", "Public"],
+    ["Winter stores", "Highmere buys salt from Greyhaven to cure its winter catch. Fourteen units are needed every week.", "Public"],
     ["Contingency", "Which other route could supply the missing salt if the Salt Road closes?", "DM only"]
   ]],
   ["Salt Road", "Place", "Trade route · 64 km", "coast, salt, trade", [
@@ -60,8 +60,8 @@ const seed = [
     ["Under pressure", "Highmere has challenged the guild’s claim to the salt stores. Who would profit from a delayed shipment?", "DM only"]
   ]],
   ["Salt", "Trade", "Commodity · Crates per week", "salt, trade", [
-    ["Supply", "Greyhaven produces 24 crates of salt each week. Nine stay in town. The Salt Road can carry ten.", "Written source"],
-    ["Demand", "Highmere needs fourteen crates of salt each week. Mara Vale can carry twelve.", "Known to some"]
+    ["Supply", "Greyhaven produces 24 units of salt each week. Nine stay in town. The Salt Road can carry ten.", "Written source"],
+    ["Demand", "Highmere needs fourteen units of salt each week. Mara Vale can carry twelve.", "Known to some"]
   ]],
   ["Bridge opening", "History", "Year 312 · First spring tide", "coast, port", [
     ["The inscription", "The bridge at Greyhaven opened on the first spring tide. The Lantern Guild paid for the final arch.", "Written source"],
@@ -90,6 +90,7 @@ let id = 1, mode = "Build", term = "salt", kind = "All types", tag = "All tags",
 const rec = () => S.rows.find((x) => x.id === id) || S.rows[0], time = () => (new Date()).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" }), norm = (s) => s.normalize("NFC").toLowerCase(), tokens = (s) => [...s.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}’'-]*/gu)];
 //! Word positions remain in memory. First use is part of the encrypted universe.
 //! For a scope change rebuild all contributions. Normal paragraph edits replace one record.
+let sourceCache=new Map();
 let namedTokens = new Set(), contributions = new Map(), phrases = new Map();
 function contribute(r) {
   const words = contributions.get(r.id) || new Set();
@@ -99,9 +100,9 @@ function contribute(r) {
     if (!list2?.size) index.delete(q);
   }
   words.clear();
-  for (let b of [{ id: "top", text: r.name + " " + r.desc + " " + (r.aliases || []).join(" ") }, ...r.blocks]) {
+  const currentSources=sourceParts(r);sourceCache.set(r.id,currentSources);for(let b of currentSources){
     let place2 = function(q, at) {
-      if (!Object.hasOwn(S.first, q)) Object.defineProperty(S.first, q, { value: [r.id, b.id, r.name, indexDate], enumerable: true, configurable: true });
+      trackSource(q,r,b);if (!Object.hasOwn(S.first, q)) Object.defineProperty(S.first, q, { value: [r.id, b.id, r.name, indexDate], enumerable: true, configurable: true });
       if (!index.has(q)) index.set(q, new Map());
       let m = index.get(q);
       if (!m.has(r.id)) m.set(r.id, { r, n: 0, bs: new Map(), positions: [] });
@@ -127,7 +128,7 @@ function contribute(r) {
 let indexDate = "";
 function reindex(initial = false, write = true) {
   index = new Map();
-  phrases.clear();
+  phrases.clear();sourceCache.clear();
   contributions.clear();
   namedTokens.clear();
   indexDate = initial ? "Sample · 12 Mar 2026" : time();
@@ -153,7 +154,7 @@ function matches(q) {
   let [title, shared, freq] = S.weights;
   return [...index.get(q)?.values() || []].map((x) => {
     let exact = norm(x.r.name) === q || x.r.aliases?.includes(q) || false, related = x.r.tags.some((t) => rec().tags.includes(t)), score = exact * title + related * shared + Math.min(5, x.n) * freq;
-    return { ...x, score, exact, related };
+    const reasons=bonus(q,x.r);return {...x,score:score+reasons.reduce((a,b)=>a+b[1],0),exact,related,reasons};
   }).sort((a, b) => b.score - a.score || a.r.name.localeCompare(b.r.name));
 }
 function toast(t) {
@@ -173,16 +174,15 @@ function drawer(k) {
   closePeek();
   $("grid").className = "grid open" + k;
 }
-function go(i, b = "", q = term, m = "Build") {
+function go(i, b = "", q = term, m = "Build", offset=-1) {
   if (live && !live.host) return;
+  atOffset=offset
+  if(m==="Build"&&id!==i){S.recent=[id,...S.recent.filter(k=>k!==id)].slice(0,6)}
   mode = m;
   id = m === "Player" || S.rows.some((x) => x.id === i) ? i : S.rows[0].id;
   focusBlock = b;
   term = q;
   query = "";
-  kind = "All types";
-  tag = "All tags";
-  min = 1;
   closeSide();
   closePeek();
   route();
@@ -190,11 +190,11 @@ function go(i, b = "", q = term, m = "Build") {
 }
 function nav() {
   let player2 = mode === "Player";
-  $("left").innerHTML = '<div class="world row between"><div><div class="kicker">' + (player2 ? "Player preview" : "Universe") + '</div><button class="book" onclick="libraryView()">' + esc(S.name) + " ▾</button></div>" + btn("", "closeSide()", "close", "mobile left", "Close menu") + "</div>" + (player2 ? '<div class="sub">Only released handouts are listed in this rehearsal.</div>' : '<div class="search">' + icon("search") + '<input aria-label="Search the universe" id="query" placeholder="Find anything…" oninput="query=this.value;list()" value="' + esc(query) + '"><small>/</small></div>') + '<div id="list"></div><div class="foot stack">' + (player2 ? "" : btn("New record", "editRecord(true)", "plus", "outline")) + btn("Universes & backups", "libraryView()", "book", "record") + btn("Account & devices", "account()", "Person", "record") + btn("Setup & downloads", "openSetup()", "tune", "record") + btn("Connected tools", "integrations()", "link", "record") + "<small>Worldavourous · v2026.12.28.3</small></div>";
+  $("left").innerHTML = '<div class="world row between"><div><div class="kicker">' + (player2 ? "Player preview" : "Universe") + '</div><button class="book" onclick="libraryView()">' + esc(S.name) + " ▾</button></div>" + btn("", "closeSide()", "close", "mobile left", "Close menu") + "</div>" + (player2 ? '<div class="sub">Only released handouts are listed in this rehearsal.</div>' : '<div class="search">' + icon("search") + '<input aria-label="Search the universe" id="query" placeholder="Find anything…" oninput="query=this.value;list()" value="' + esc(query) + '"><small>/</small></div>') + '<div id="list"></div><div class="foot stack">' + (player2 ? "" : btn("New record", "editRecord(true)", "plus", "outline")) + btn("Universes & backups", "libraryView()", "book", "record") + btn("Account & devices", "account()", "Person", "record") + btn("Setup & downloads", "openSetup()", "tune", "record") + btn("Connected tools", "integrations()", "link", "record") + "<small>Worldavourous · v2026.12.29.1</small></div>";
   list();
 }
 function list() {
-  let rs = mode === "Player" ? handouts() : S.rows.filter((r) => norm([r.name, r.type, r.desc, ...r.aliases || [], ...r.tags, ...r.blocks.map((b) => b.title + " " + b.text)].join(" ")).includes(norm(query)));
+  let rs = mode === "Player" ? handouts() : !query ? S.rows : S.rows.filter((r) => norm([r.name, r.type, r.desc, ...r.aliases || [], ...r.tags, ...sourceCache.get(r.id).map(lineOf)].join(" ")).includes(norm(query)));
   let str = "";
   for (let [group, t] of [["Atlas", ["Town", "Place", "Nation", "Region"]], ["People & powers", ["Person", "Faction", "Guild", "Family"]], ["World & story", ["Trade", "History", "Story", "Session", "Plan", "Item", "Service", "Creature", "Custom"]], ["Laws & magic", ["Magic", "Rule", "Faith"]], ["Handouts", ["Handout"]]]) {
     let items = rs.filter((r) => t.includes(r.type));
@@ -204,36 +204,29 @@ function list() {
   if (index.has(q) && mode !== "Player") str = btn("Inspect “" + esc(q) + "”", "inspect(query.trim())", "panel", "record acc") + str;
   $("list").innerHTML = str || '<p class="sub">No results here.</p>';
 }
-function paint(str) {
-  let a = "", i = 0;
-  for (let m of tokens(str)) {
-    let q = norm(m[0]), many = index.get(q)?.size > 1, high = many && q.length > 3 && namedTokens.has(q);
-    a += esc(str.slice(i, m.index)) + '<span class="word ' + (high ? "linked " : "") + (q === term ? "chosen" : "") + '" ' + (high ? 'tabindex="0" role="button"' : "") + ">" + esc(m[0]) + "</span>";
-    i = m.index + m[0].length;
-  }
-  return a + esc(str.slice(i));
-}
+function paint(str){return paintWords(str)}
 const menu = () => btn("", 'drawer("L")', "menu", "mobile left", "Open records"), side = () => btn("", 'drawer("R")', "panel", "mobile", "Open inspector");
 function hero(title, kicker, desc, preview = false) {
   return '<div class="hero ' + (preview ? "preview" : "") + '" style="background-image:linear-gradient(90deg,#03131bc4,transparent 83%),linear-gradient(0deg,#07101594,transparent 74%),url(' + covers[S.cover] + ')"><div><div class="kicker">' + esc(kicker) + "</div><h1>" + esc(title) + "</h1><p>" + esc(desc) + "</p></div>" + (preview ? "" : btn("", "appearance()", "pic", "", "Change cover")) + "</div>";
 }
 function build() {
   let r = rec();
-  return '<div class="row crumb">' + menu() + '<span class="long">' + esc(S.name) + '　/</span> <span class="grow">' + esc(r.type) + "</span>" + btn("Copy path", "copyPath()", "link", "", "Copy private device path") + btn("Edit", "editRecord(false)", "edit", "outline") + side() + "</div>" + hero(r.name, r.type + "   /   " + S.name, r.desc) + '<div class="paper"><div class="row wrap tools">' + r.tags.map((t) => '<span class="tag"># ' + esc(t) + "</span>").join("") + '<span class="grow"></span>' + btn("Prepare reveal", "release()", "eye", "primary") + "</div>" + recordTools(r) + r.blocks.map((b, i) => '<article class="entry" id="' + b.id + '"><div class="row between wrap"><h3>' + esc(b.title) + '</h3><div class="row"><span class="sub ' + (b.k === "DM only" ? "warn" : "") + '">' + icon(b.k === "DM only" ? "lock" : "book", 14) + " " + esc(b.k) + "</span>" + btn("", "editBlock(" + i + ")", "edit", "tiny", "Edit " + b.title) + "</div></div><p>" + paint(b.text) + "</p>" + attachment(b) + "</article>").join("") + btn("Add a block", "editBlock(-1)", "plus", "plus") + '<p class="sub" style="margin-top:16px">Hover any word to check its references. Click to keep it in the inspector. Knowledge labels describe the fiction. Only a release changes the player preview.</p></div>';
+  return '<div class="row crumb">' + menu() + '<span class="long">' + esc(S.name) + '　/</span> <span class="grow">' + esc(r.type) + "</span>" + btn("Copy path", "copyPath()", "link", "", "Copy private device path") + btn("Edit", "editRecord(false)", "edit", "outline") + side() + "</div>" + hero(r.name, r.type + "   /   " + S.name, r.desc) + '<div class="paper"><div class="row wrap tools">' + r.tags.map((t) => '<span class="tag"># ' + esc(t) + "</span>").join("") + '<span class="grow"></span>' + btn("Prepare reveal", "release()", "eye", "primary") + "</div>" + recordTools(r) + profileSummary(r) + focusPassage(r) + r.blocks.map((b, i) => '<article class="entry" id="' + b.id + '"><div class="row between wrap"><h3>' + esc(b.title) + '</h3><div class="row"><span class="sub ' + (b.k === "DM only" ? "warn" : "") + '">' + icon(b.k === "DM only" ? "lock" : "book", 14) + " " + esc(b.k) + "</span>" + btn("", "editBlock(" + i + ")", "edit", "tiny", "Edit " + b.title) + "</div></div><p>" + paint(b.text) + "</p>" + attachment(b) + "</article>").join("") + btn("Add a block", "editBlock(-1)", "plus", "plus") + '<p class="sub" style="margin-top:16px">Hover any word to check its references. Click to keep it in the inspector. Knowledge labels describe the fiction. Only a release changes the player preview.</p></div>';
 }
 function render() {
   if (!S.rows.length) {
     welcome();
     return;
   }
-  header();
+  header();refreshSaveState();
   nav();
-  $("main").innerHTML = mode === "Build" ? build() : mode === "Workshop" ? workshop() : mode === "Run" ? run() : mode === "Atlas" ? atlas() : player();
+  $("main").innerHTML = mode === "Build" ? build() : mode === "Workshop" ? workshop() : mode === "Run" ? run() : mode === "Studio" ? studioPage() : mode === "Atlas" ? atlasPage() : player();
   $("main").scrollTop = 0;
   if (mode === "Workshop") calc();
+  if(mode==="Atlas"&&$("baseMap")&&sketch.length)updateDraft();
   inspector();
   if (mode === "Build" && focusBlock) {
-    let el = $(focusBlock);
+    let el = $("passage")||$(focusBlock);
     if (el) {
       el.scrollIntoView({ block: "center" });
       el.classList.add("focus");
@@ -241,10 +234,7 @@ function render() {
   }
 }
 function inspect(q) {
-  term = norm(q);
-  kind = "All types";
-  tag = "All tags";
-  min = 1;
+  term = norm(q);atOffset=-1;focusBlock="";S.trail=[term,...S.trail.filter(v=>v!==term)].slice(0,16);save()
   closePeek();
   if (mode === "Player") {
     mode = "Build";
@@ -271,9 +261,9 @@ function inspector() {
   let all = matches(term), results = all.filter((x) => (kind === "All types" || x.r.type === kind) && (tag === "All tags" || x.r.tags.includes(tag)) && x.n >= min), first = Object.hasOwn(S.first, term) ? S.first[term] : null;
   let relatedPhrases = (phrases.get(term) || []).filter((a) => index.has(a.text)).slice(0, 4);
   let total = results.reduce((a, x) => a + x.n, 0);
-  root.innerHTML = '<div class="row between sidehead"><div class="kicker row">' + icon("panel") + 'Reference desk</div><div class="row">' + btn("", "rank()", "tune", "outline", "Adjust ranking") + btn("", "closeSide()", "close", "mobile", "Close desk") + '</div></div><div class="term book">' + esc(term) + '</div><div class="sub">' + total + " mention" + (total === 1 ? "" : "s") + " across " + results.length + " record" + (results.length === 1 ? "" : "s") + "</div>" + (relatedPhrases.length ? '<div class="minirow">' + relatedPhrases.map((a) => btn(esc(a.text), "inspect(" + JSON.stringify(a.text) + ")", "link", "mini active")).join("") + "</div>" : "") + (first ? '<div class="foot"><small>First recorded · ' + esc(first[3]) + "</small><br>" + btn(esc(first[2]), "go(" + first[0] + ",'" + first[1] + "')", "History", "mini acc") + "</div>" : "") + '<div class="filters"><select aria-label="Filter by type" onchange="kind=this.value;inspector()">' + options(["All types", ...types], kind) + '</select><select aria-label="Filter by tag" onchange="tag=this.value;inspector()">' + options(["All tags", ...new Set(S.rows.flatMap((r) => r.tags))], tag) + '</select></div><div class="row between" style="margin-top:10px"><small>Ranked results</small>' + btn(min === 1 ? "Any count" : "2+ mentions", "min=min===1?2:1;inspector()", "", "mini " + (min === 2 ? "active" : "outline")) + '</div><div class="matches">' + results.map(({ r, n, bs, score, exact, related }) => {
-    let bid = [...bs.keys()][0], b = r.blocks.find((u) => u.id === bid) || { text: r.name + " " + r.desc + " " + (r.aliases || []).join(" ") };
-    return '<div class="match">' + btn('<span class="sign">' + icon(r.type, 16) + "</span><strong>" + esc(r.name) + '</strong><span class="number">' + n + " ×</span>", "go(" + r.id + ",'" + bid + "')") + "<p>" + clip(b, term) + '</p><div class="score"><span>' + esc(r.type) + (exact ? " · Exact" : "") + (related ? " · Shared tag" : "") + "</span><span>" + score + ' pts</span></div><details><summary class="sub">View matches</summary>' + [...bs].map(([k, v]) => btn(esc(r.blocks.find((u) => u.id === k)?.title || "Title & details") + " · " + v, "go(" + r.id + ",'" + k + "')", "arrow", "mini")).join("") + "</details></div>";
+  root.innerHTML = '<div class="row between sidehead"><div class="kicker row">' + icon("panel") + 'Reference desk</div><div class="row">' + btn("", "rank()", "tune", "outline", "Adjust ranking") + btn("", "closeSide()", "close", "mobile", "Close desk") + '</div></div><div class="term book">' + esc(term) + '</div><div class="sub">' + total + " mention" + (total === 1 ? "" : "s") + " across " + results.length + " record" + (results.length === 1 ? "" : "s") + "</div>" + (relatedPhrases.length ? '<div class="minirow">' + relatedPhrases.map((a) => btn(esc(a.text), "inspect(" + JSON.stringify(a.text) + ")", "link", "mini active")).join("") + "</div>" : "") + trail()+provenance(first,all)+'<div class="filters"><select aria-label="Filter by type" onchange="kind=this.value;route();inspector()">' + options(["All types", ...types], kind) + '</select><select aria-label="Filter by tag" onchange="tag=this.value;route();inspector()">' + options(["All tags", ...new Set(S.rows.flatMap((r) => r.tags))], tag) + '</select></div><div class="row between" style="margin-top:10px"><small>Ranked results</small>' + btn(min === 1 ? "Any count" : "2+ mentions", "min=min===1?2:1;route();inspector()", "", "mini " + (min === 2 ? "active" : "outline")) + '</div><div class="matches">' + results.map(({ r, n, bs, score, exact, related,positions,reasons }) => {
+    let bid = [...bs.keys()][0], b = sourceCache.get(r.id).find((u) => u.id === bid) || { text: r.name + " " + r.desc + " " + (r.aliases || []).join(" ") };
+    return '<div class="match">' + btn('<span class="sign">' + icon(r.type, 16) + "</span><strong>" + esc(r.name) + '</strong><span class="number">' + n + " ×</span>", "go(" + r.id + ",'" + bid + "')") + "<p>" + clip(b, term) + '</p><div class="score"><span>' + esc(r.type) + reasons.map(a=>" · "+a[0]).join("") + (exact ? " · Exact" : "") + (related ? " · Shared tag" : "") + "</span><span>" + score + ' pts</span></div><details ontoggle="openHits(this,'+r.id+')"><summary class="sub">View matches</summary>' + "</details></div>";
   }).join("") + (results.length ? "" : '<p class="sub">No matching records. Try another term or filter.</p>') + "</div>";
 }
 function peek(w) {
@@ -300,6 +290,7 @@ $("main").onclick = (e) => {
   if (e.target.matches(".word")) inspect(e.target.textContent);
 };
 $("main").onscroll = closePeek;
+for(const el of [$("right"),$("main")])el.addEventListener("scroll",()=>{if(S&&mode!=="Player")lastScroll.set(location.hash,[$("main").scrollTop,$("right").scrollTop])})
 $("peek").onmouseenter = () => clearTimeout(hideTimer);
 $("peek").onmouseleave = closePeek;
 function modal(title, body, wide = false) {
@@ -349,7 +340,8 @@ function writeRecord(add) {
   if (!name) return;
   checkpoint();
   let r = add ? { id: S.next++, blocks: [], created: time() } : rec();
-  Object.assign(r, { name, aliases: $("aliases").value.split(",").map((x) => norm(x.trim())).filter(Boolean), type: $("typeField").value, desc: $("descField").value, tags: [...new Set($("tagsField").value.split(",").map((s) => s.trim()).filter(Boolean))] });
+  const previous=r.name;Object.assign(r, { name, aliases: $("aliases").value.split(",").map((x) => norm(x.trim())).filter(Boolean), type: $("typeField").value, desc: $("descField").value, tags: [...new Set($("tagsField").value.split(",").map((s) => s.trim()).filter(Boolean))] });
+  if(previous&&previous!==name&&!r.aliases.includes(norm(previous))&&confirm("Keep the old name as an alias?"))r.aliases.push(norm(previous));
   if (add) S.rows.push(r);
   reindex();
   dismiss();
@@ -379,8 +371,8 @@ function writeBlock(i, asset) {
 }
 const labels = ["Dwellings", "Occupancy (%)", "People per home", "Visitors", "Distance (km)", "Speed (km/h)", "Travel hours per day", "Produced", "Local use", "Merchant capacity", "Route capacity", "Buyer demand", "Transit loss (%)"];
 function workshop() {
-  let nums = (a, b) => '<div class="twocol">' + labels.slice(a, b).map((l, j) => "<label>" + l + '<input type="number" id="w' + (a + j) + '" min="' + ([5, 6].includes(a + j) ? 1 : 0) + '" max="' + ([1, 12].includes(a + j) ? 100 : a + j === 6 ? 24 : 1e6) + '" value="' + S.work[a + j] + '" oninput="calc()"></label>').join("") + "</div>";
-  return '<div class="sheet"><div class="row between">' + menu() + '<span class="kicker acc">Settlement workshop</span>' + side() + '</div><h1 style="margin:12px 0">Workshop</h1>' + workTools() + '<h3 style="margin:24px 0 10px">A town in motion</h3><p>Change the assumptions to explore pressure on a settlement. Save a planning block to the selected record when ready.</p><div class="box stack"><h3>Homes & travel</h3>' + nums(0, 7) + '<div class="units" id="population"></div></div><div class="box stack"><h3>Trade ledger</h3><p class="sub">Crates of salt per week · assumes no initial surplus</p>' + nums(7, 13) + '<div class="units" id="trade"></div><p id="pressure"></p></div><div class="box stack"><h3>Questions for the author</h3><p>Which guild can change the route limit? Who records the toll? Where would a traveller stay if the last crossing closes? What could make a witness keep quiet?</p><label>If the party intervenes<textarea id="yes" rows="2" oninput="S.yes=this.value;save()">' + esc(S.yes || "") + '</textarea></label><label>If they stay away<textarea id="no" rows="2" oninput="S.no=this.value;save()">' + esc(S.no || "") + '</textarea></label><label>Save a DM planning block to<select id="target">' + S.rows.map((r) => '<option value="' + r.id + '" ' + (id === r.id ? "selected" : "") + ">" + esc(r.name) + "</option>").join("") + "</select></label>" + btn("Add planning block", "plan()", "plus", "primary") + "</div></div>";
+  S.work=[...(rec().model||S.work)];let nums = (a, b) => '<div class="twocol">' + labels.slice(a, b).map((l, j) => "<label>" + l + '<input type="number" id="w' + (a + j) + '" min="' + ([5, 6].includes(a + j) ? 1 : 0) + '" max="' + ([1, 12].includes(a + j) ? 100 : a + j === 6 ? 24 : 1e6) + '" value="' + S.work[a + j] + '" oninput="calc()"></label>').join("") + "</div>";
+  return '<div class="sheet"><div class="row between">' + menu() + '<span class="kicker acc">Settlement workshop</span>' + side() + '</div><h1 style="margin:12px 0">Workshop</h1>' + workTools() + '<h3 style="margin:24px 0 10px">A town in motion</h3><p>Change the assumptions to explore pressure on a settlement. Save a planning block to the selected record when ready.</p><div class="box stack"><h3>Homes & travel</h3>' + nums(0, 7) + '<div class="units" id="population"></div></div><div class="box stack"><h3>Trade ledger</h3><p class="sub">Units per week · assumes no initial surplus</p>'+field("Product or service","productName",rec().productName||"Goods").replace("<input",`<input oninput="rec().productName=this.value;calc()"`)+'<p></p>' + nums(7, 13) + '<div class="units" id="trade"></div><p id="pressure"></p></div><div class="box stack"><h3>Questions for the author</h3><p>Which guild can change the route limit? Who records the toll? Where would a traveller stay if the last crossing closes? What could make a witness keep quiet?</p><label>If the party intervenes<textarea id="yes" rows="2" oninput="S.yes=this.value;save()">' + esc(S.yes || "") + '</textarea></label><label>If they stay away<textarea id="no" rows="2" oninput="S.no=this.value;save()">' + esc(S.no || "") + '</textarea></label><label>Save a DM planning block to<select id="target">' + S.rows.map((r) => '<option value="' + r.id + '" ' + (id === r.id ? "selected" : "") + ">" + esc(r.name) + "</option>").join("") + "</select></label>" + btn("Add planning block", "plan()", "plus", "primary") + "</div></div>";
 }
 let summary = "";
 function calc() {
@@ -392,7 +384,7 @@ function calc() {
     $("pressure").textContent = "";
     return;
   }
-  S.work = values.map((e) => +e.value);
+  S.work = values.map((e) => +e.value);rec().model=[...S.work];
   save();
   let [h, o, p, v, d, s, t, a, u, m, c, b, l] = S.work, homes = Math.round(h * o / 100), pop = Math.round(homes * p), days = Math.ceil(d / s / t), out = Math.min(Math.max(0, a - u), m, c, b), received = +(out * (1 - l / 100)).toFixed(2), short = +(b - received).toFixed(2);
   function stats(arr) {
@@ -400,8 +392,8 @@ function calc() {
   }
   $("population").innerHTML = stats([[pop, "residents"], [pop + v, "people today"], [days, "travel days"]]);
   $("trade").innerHTML = stats([[out, "sent"], [received, "arrived"], [short, "shortfall"]]);
-  $("pressure").textContent = (u > a ? "Local use exceeds production. " : "") + (short ? "Who can cover the shortfall of " + short + " crates? What might they ask in return?" : "Demand is covered. Where is the surplus stored?");
-  summary = homes + " occupied homes, " + pop + " residents and " + v + " visitors. Travel takes " + days + " days over " + d + " km. Weekly salt trade sends " + out + " crates, delivers " + received + " and leaves " + short + " unmet. " + $("pressure").textContent;
+  $("pressure").textContent = (u > a ? "Local use exceeds production. " : "") + (short ? "Who can cover the shortfall of " + short + " units? What might they ask in return?" : "Demand is covered. Where is the surplus stored?");
+  summary = homes + " occupied homes, " + pop + " residents and " + v + " visitors. Travel takes " + days + " days over " + d + " km. Weekly " + (rec().productName||"goods") + " trade sends " + out + " units, delivers " + received + " and leaves " + short + " unmet. " + $("pressure").textContent;
 }
 function plan() {
   if (!summary) {
@@ -413,7 +405,7 @@ function plan() {
   r.blocks.push(b);
   S.yes = S.no = "";
   reindex();
-  go(r.id, b.id, "salt");
+  go(r.id, b.id, "settlement");
 }
 document.addEventListener("keydown", (e) => {
   if ($("modal").open || !S) return;

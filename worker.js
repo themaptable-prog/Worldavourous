@@ -1,6 +1,6 @@
 // Single small-group service. SQLite holds account metadata only. Live rooms exist in memory.
 import {DurableObject} from 'cloudflare:workers'
-const version='2026.12.28.3', enc=new TextEncoder(), hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('')
+const version='2026.12.29.1', enc=new TextEncoder(), hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('')
 const random=(n=32)=>hex(crypto.getRandomValues(new Uint8Array(n)))
 const sha=async s=>hex(await crypto.subtle.digest('SHA-256',enc.encode(s)))
 const reply=(o,status=200,extra={})=>Response.json(o,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...extra}})
@@ -10,6 +10,32 @@ const key=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s)
 const roles=['Player','Co-DM','DM','Host']
 const send=(socket,msg)=>{try{socket.send(JSON.stringify(msg))}catch{}}
 function end(socket){try{socket.close(1000,'Room closed')}catch{}}
+const mailAdvice={
+ E_SENDER_NOT_VERIFIED:'Check the sender against the allowed sender addresses on the EMAIL binding.',
+ E_SENDER_DOMAIN_NOT_AVAILABLE:'Onboard the sending domain in Cloudflare Email Service.',
+ E_SENDER_DOMAIN_NOT_CONFIGURED:'Complete Email Sending setup for the sending zone and check its DNS records.',
+ E_EMAIL_SENDING_NOT_READY:'Wait for the Email Sending domain to finish verification.',
+ E_RECIPIENT_NOT_ALLOWED:'Check sender domain onboarding, the verified recipient and the EMAIL destination restrictions.',
+ E_RECIPIENT_PLAN_RESTRICTED:'Verify this destination in Cloudflare or use a plan that permits other recipients.',
+ E_RECIPIENT_SUPPRESSED:'Review the destination in Email Sending suppressions before retrying.',
+ E_ACCOUNT_SUSPENDED:'Review account status and contact Cloudflare support.',
+ E_DAILY_LIMIT_EXCEEDED:'Sending has reached its daily quota.',
+ E_RATE_LIMIT_EXCEEDED:'Wait before requesting another email.',
+ E_DELIVERY_FAILED:'Check the destination and the Email Sending activity log.',
+ E_INTERNAL_SERVER_ERROR:'Email Service is temporarily unavailable. Try again later.',
+ E_FIELD_MISSING:'A required mail header is missing.',
+ E_TOO_MANY_ATTACHMENTS:'The email exceeded the attachment limit.',
+ E_TOO_MANY_RECIPIENTS:'The email exceeded the recipient limit.',
+ E_CONTENT_TOO_LARGE:'The email exceeded the content limit.',
+ E_VALIDATION_ERROR:'Review the sender, recipient and email format.',
+ MAIL_BINDING_MISSING:'Check EMAIL and FROM in the Worker deployment.',
+ MAIL_PAYLOAD:'The binding rejected the email format.',
+ MAIL_UNKNOWN:'Inspect the Email Sending activity log for this time.'
+}
+function mailFailure(e){
+ const c=Object.hasOwn(mailAdvice,e?.code)?e.code:e instanceof TypeError?'MAIL_PAYLOAD':'MAIL_UNKNOWN'
+ return reply({error:c+' · '+mailAdvice[c],code:c},502)
+}
 export default {
  async fetch(req,env){
   const url=new URL(req.url)
@@ -52,7 +78,7 @@ export class Desk extends DurableObject{
   return a[0].hits<=max
  }
  async mail(to,subject,text){
-  if(!this.env.EMAIL||!this.env.FROM)throw Error('Email unavailable')
+  if(!this.env.EMAIL||!this.env.FROM)throw Object.assign(Error('Email unavailable'),{code:'MAIL_BINDING_MISSING'})
   await this.env.EMAIL.send({from:this.env.FROM,to,subject,text})
  }
  async alarm(){
@@ -70,6 +96,12 @@ export class Desk extends DurableObject{
    if(!b||typeof b!=='object')return bad()
   }
   const now=Date.now()
+  if(path==='mailtest'){
+   if(!key(b.token)||!validMail(b.email)||!(Number(env.TEST_UNTIL)>now)||!key(env.TEST_HASH)||await sha(b.token)!==env.TEST_HASH)return bad('Test unavailable',403)
+   if(!this.limit('test:'+env.TEST_HASH,1,3600000))return bad('Test already used',429)
+   try{await this.mail(b.email,'Worldavourous delivery check','Your Worldavourous setup sent this one-time delivery check. No sign-in or reply is needed.');return reply({accepted:true})}
+   catch(e){return mailFailure(e)}
+  }
   if(path==='request'){
    if(!validMail(b.email)||!key(b.proof))return bad('Check email address and device')
    const email=b.email.toLowerCase(),address=await this.tag(email),ip=await this.tag('ip:'+req.headers.get('CF-Connecting-IP'))
@@ -79,7 +111,7 @@ export class Desk extends DurableObject{
    try{
     await this.mail(email,'Sign in to Worldavourous','Open this link in the browser that requested it, then confirm. It expires in 10 minutes.\n\n'+env.ORIGIN+'/#verify/'+link+'\n\nIf you did not request this, ignore this message.')
     return reply({sent:true})
-   }catch{this.db('DELETE FROM pending WHERE ticket=?',ticket);return bad('MAIL_SEND_FAILED. Check Email Sending, sender DNS, plan and verified recipients.',502)}
+   }catch(e){this.db('DELETE FROM pending WHERE ticket=?',ticket);return mailFailure(e)}
   }
   const cookie=(s,age)=>'wv_device='+s+'; Path=/; Max-Age='+age+'; HttpOnly; SameSite=Strict'+(env.ORIGIN.startsWith('https:')?'; Secure':'')
   if(path==='verify'){
@@ -125,7 +157,7 @@ export class Desk extends DurableObject{
    room.invites.set(b.token,{address,role:b.role,until:now+14400000})
    if(address)try{
     await this.mail(b.email,'Join Worldavourous','Sign in and request admission. The owner will approve your device. This invitation lasts up to four hours while the room is open.\n\n'+env.ORIGIN+'/#join/'+b.room+'/'+b.token+'/'+room.pub)
-   }catch{room.invites.delete(b.token);return bad('MAIL_SEND_FAILED. Check sender configuration.',502)}
+   }catch(e){room.invites.delete(b.token);return mailFailure(e)}
    return reply({ok:true})
   }
   return bad()
@@ -160,6 +192,7 @@ export class Desk extends DurableObject{
     const room=p.room
     if(p===room.host){
      if(m.op==='clear'){room.invites.clear();for(let g of room.guests.values())if(!g.ok)this.drop(g);return}
+     if(m.op==='revokeInvite'&&key(m.token)){room.invites.delete(m.token);for(let item of room.guests.values())if(!item.ok&&item.token===m.token)this.drop(item);return}
      const g=room.guests.get(m.id)
      if(!g||g.closed)return
      if(m.op==='remove')return this.drop(g)

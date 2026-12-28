@@ -4,11 +4,11 @@ P=pathlib.Path
 root=P(__file__).resolve().parent.parent
 os.chdir(root)
 out=(root/'dist');out.mkdir(exist_ok=True)
-release='2026.12.28.3'
+release='2026.12.29.1'
 exe=out/'Worldavourous-Server-x64.exe'
 subprocess.run(['go','build','-buildvcs=false','-trimpath','-ldflags=-s -w','-o',str(exe),'.'],check=True,env={**os.environ,'CGO_ENABLED':'0','GOOS':'windows','GOARCH':'amd64'})
-files=[P(n) for n in ['README.md','CLOUDFLARE.md','LICENSE-nacl.txt','.gitignore','go.mod','server.go','server_test.go','worker.js','wrangler.json','package.json','package-lock.json','phone/bootstrap.sh','phone/manager.py','phone/update.sh','setup/local.mjs','setup/installer.ps1.in','setup/package.py','tests/release.test.js']]
-client=[P('public',n) for n in ['index.html','_headers','setup.css','setup.js','install.js','vault.js','editor.js','world.js','live.js','start.js','manifest.webmanifest','favicon.ico','nacl-fast.min.js','style.css','sw.js']]+[P('public/art',n+'.webp') for n in ['Nightfall','Tideglass','Willowreach','Sunroad']]+[P('public/art/moon-%s.png'%n) for n in [64,180,192,512]]
+files=[P(n) for n in ['README.md','CLOUDFLARE.md','LICENSE-nacl.txt','.gitignore','go.mod','server.go','server_test.go','worker.js','wrangler.json','package.json','package-lock.json','phone/bootstrap.sh','phone/manager.py','phone/update.sh','setup/local.mjs','setup/installer.ps1.in','setup/package.py','tests/release.test.js','tests/campaign.test.js','RELEASE.md']]
+client=[P('public',n) for n in ['storage.js','desk.js','studio.js','atlas.js','session.js','studio.css','art/cover.png','index.html','_headers','setup.css','setup.js','install.js','vault.js','editor.js','world.js','live.js','start.js','manifest.webmanifest','favicon.ico','nacl-fast.min.js','style.css','sw.js']]+[P('public/art',n+'.webp') for n in ['Nightfall','Tideglass','Willowreach','Sunroad']]+[P('public/art/moon-%s.png'%n) for n in [64,180,192,512]]
 def add(z,ps):
  for p in ps:z.write(p,p.name if p.parent==out else p.as_posix())
 src=out/'Worldavourous-Source.zip'

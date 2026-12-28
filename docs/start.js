@@ -3,7 +3,7 @@ function brand() {
 }
 function header() {
   document.body.dataset.t = V.theme;
-  $("head").innerHTML = brand() + "<nav>" + ["Build", "Atlas", "Workshop", "Run", "Player"].map((k, i) => btn(k, "go(id,'',term,'" + k + "')", ["book", "Place", "work", "run", "eye"][i], mode === k ? "here" : "")).join("") + '</nav><div class="row end"><span class="status">' + (live ? "Live room" : "On device") + "</span>" + appSettingsLink() + btn("", "appearance()", "palette", "outline", "Appearance") + btn("", "libraryView()", "book", "outline", "Universes & backups") + btn("", "account()", "Person", "outline", "Account & devices") + "</div>";
+  $("head").innerHTML = brand() + "<nav>" + ["Build", "Studio", "Atlas", "Workshop", "Run", "Player"].map((k, i) => btn(k, "go(id,'',term,'" + k + "')", ["book", "link", "Place", "work", "run", "eye"][i], mode === k ? "here" : "")).join("") + '</nav><div class="row end"><span class="status" title="Open storage and backups" onclick="libraryView()" id="vaultState">' + (live ? "Live room" : "On device") + "</span>"+ (lockSalt?btn("","lockNow()","lock","outline","Lock local library"):"") + appSettingsLink() + btn("", "appearance()", "palette", "outline", "Appearance") + btn("", "libraryView()", "book", "outline", "Universes & backups") + btn("", "account()", "Person", "outline", "Account & devices") + "</div>";
 }
 function splash(title, caption) {
   return '<div class="brandCard" style="background-image:linear-gradient(90deg,#04111ae0,transparent 85%),linear-gradient(0deg,#06111d9c,transparent),url(' + covers[themeArt[V.theme]] + ')"><div><h2>' + esc(title) + "</h2><p>" + esc(caption) + "</p></div></div>";
@@ -28,13 +28,13 @@ function integrations() {
 function welcome() {
   $("grid").className = "grid single";
   document.body.dataset.t = V.theme;
-  $("head").innerHTML = brand() + '<div class="end row">' + appSettingsLink() + btn("", "appearance()", "palette", "outline", "Appearance") + btn("", "account()", "Person", "outline", "Account") + "</div>";
+  $("head").innerHTML = brand() + '<div class="end row">'+ (lockSalt?btn("","lockNow()","lock","outline","Lock local library"):"") + appSettingsLink() + btn("", "appearance()", "palette", "outline", "Appearance") + btn("", "account()", "Person", "outline", "Account") + "</div>";
   $("left").innerHTML = $("right").innerHTML = "";
   $("main").innerHTML = '<div class="welcome stack">' + splash("Your universe", "Write a world, follow its connections and reveal it at the table.") + '<div class="row wrap">' + btn("Create universe", "askWorld()", "plus", "primary") + btn("Open sample world", "newWorld('The Salt Coast',true)", "book", "outline") + btn("Join a session", "pasteLink()", "link", "outline") + '</div><div class="split"><div class="box stack"><h3>Worlds on this device</h3><p>Work offline after the first load. Export encrypted backups before clearing browser data.</p>' + btn("Open or restore", "libraryView()", "book", "outline") + '</div><div class="box stack"><h3>Play together</h3><p>Sign in to host, invite people and join a live table. Local writing needs no account.</p>' + btn(me ? "Manage account" : "Register or sign in", "account()", "Person", "outline") + "</div></div>" + btn("Connected tools", "integrations()", "link", "mint") + "</div>";
 }
 function route(push = true) {
   if (!S || live && !live.host) return;
-  const h = "#/u/" + S.uid + "/" + mode + "/" + id + "/" + encodeURIComponent(term) + "/" + focusBlock;
+  const h = "#/u/" + S.uid + "/" + mode + "/" + id + "/" + encodeURIComponent(mode==="Player"?"":term) + "/" + focusBlock + routeExtra();
   if (h !== location.hash) history[push ? "pushState" : "replaceState"](null, "", h);
 }
 function restore() {
@@ -42,20 +42,21 @@ function restore() {
   let a = location.hash.split("/");
   if (a[1] === "u" && V.worlds.some((w) => w.uid === a[2])) {
     if (!S || S.uid !== a[2]) pickWorld(a[2], V.active !== a[2]);
-    mode = ["Build", "Workshop", "Player", "Atlas", "Run"].includes(a[3]) ? a[3] : "Build";
+    mode = ["Build", "Workshop", "Player", "Atlas", "Run", "Studio"].includes(a[3]) ? a[3] : "Build";
     id = mode === "Player" && Number.isSafeInteger(+a[4]) ? +a[4] : S.rows.some((r) => r.id === +a[4]) ? +a[4] : S.rows[0].id;
     try {
       term = decodeURIComponent(a[5] || "").slice(0, 100);
     } catch {
       term = "";
     }
-    focusBlock = /^b[0-9-]+$/.test(a[6]) ? a[6] : "";
-    route(false);
-    render();
+    focusBlock = /^(b[0-9-]+|top|x[a-f0-9]{32})$/.test(a[6]) ? a[6] : "";
+    restoreExtra(a[7]);route(false);
+    render();afterRoute();
   } else if (V.active) pickWorld(V.active, false);
   else welcome();
 }
 async function start() {
+  if(relayWindow())return
   const h = location.hash, action = /^#(join|verify)\//.test(h);
   if (action) history.replaceState(null, "", baseURL.pathname);
   await initVault();

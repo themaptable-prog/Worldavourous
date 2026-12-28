@@ -1,4 +1,4 @@
-const releaseNumber='2026.12.28.3'
+const releaseNumber='2026.12.29.1'
 const baseURL=new URL('./',location.href)
 const isLocal=/^127\./.test(location.hostname)||location.hostname==='localhost'
 const localPrefs='worldavourous.setup.'+baseURL.pathname
@@ -92,7 +92,7 @@ function drawPlatform(t){
   const cmd="(command -v curl >/dev/null || pkg install curl) && curl --proto '=https' --proto-redir '=https' -fLsS '"+u+"' -o \"$HOME/worldavourous-setup.sh\" && bash \"$HOME/worldavourous-setup.sh\" '"+src+"' "+device.ip+" "+device.port
   body='<h2>Android · Termux & Debian</h2><p>Run this once in Termux. The script checks for Debian, offers missing packages and starts a local manager. Your browser cannot inspect installed packages.</p><div class="row wrap"><a class="goBtn" href="https://f-droid.org/packages/com.termux/" rel="noopener" target="_blank">Get Termux ↗</a>'+artifact('install-phone.sh','Download script')+'</div><textarea readonly id="phoneCommand" rows="4">'+esc(cmd)+'</textarea><div class="row wrap">'+btn('Copy command','copyLink($(\'phoneCommand\').value)','link','primary')+'<a class="goBtn" href="'+endpoint(1)+'">Open manager ↗</a></div><small>The copy command needs a published HTTPS site. You can also run the downloaded file in Termux with bash. Set the address first under Local server. After installation, run <b>wv</b> in Termux for start, stop, status and updates. Use <b>wv start</b> after a phone restart. Keep Termux running.</small>'
  }
- if(t==='Publish')body='<h2>Publish from PowerShell</h2><p>One Windows installer prepares the source and guides you through GitHub Pages, Cloudflare or both. Sign in through the official tools.</p><div class="row wrap">'+artifact('Install-Worldavourous.ps1','Download installer',true)+artifact('Worldavourous-Source.zip','Source ZIP')+'</div><ol><li>Save the installer in a folder you can write to, then open PowerShell there.</li><li>Run <code>.\\Install-Worldavourous.ps1</code> and choose a numbered action.</li><li>Check the destination before publishing. The script prints a support block if a step fails.</li></ol>'
+ if(t==='Publish')body='<h2>Publish from PowerShell</h2><p>For a new deployment, use the general installer below. For the existing Worldavourous repository, use the separate owner upgrade script.</p><div class="row wrap">'+artifact('Install-Worldavourous.ps1','Download installer',true)+artifact('Worldavourous-Source.zip','Source ZIP')+'</div><ol><li>Save the installer in a folder you can write to, then open PowerShell there.</li><li>Run <code>.\\Install-Worldavourous.ps1</code> and choose a numbered action.</li><li>Check the destination before publishing. The script prints a support block if a step fails.</li></ol>'
  $('platform').innerHTML=body
 }
 function waitForServer(){let n=0;const t=setInterval(async()=>{if(!$('serverStatus')||++n>6){clearInterval(t);return}await checkLocal();if($('serverStatus')?.textContent.includes('Server running'))clearInterval(t)},1800)}

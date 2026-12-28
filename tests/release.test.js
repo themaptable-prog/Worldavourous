@@ -8,7 +8,7 @@ const src=f=>readFileSync('public/'+f,'utf8')
 function sandbox(){
  const el=()=>({addEventListener(){},classList:{}})
  const c=vm.createContext({window:el(),document:{getElementById:()=>el(),addEventListener(){}},crypto:webcrypto,TextEncoder,TextDecoder,Uint8Array,console,nacl,btoa,atob,structuredClone})
- for(const f of ['editor','vault','world','live'])vm.runInContext(src(f+'.js'),c)
+ for(const f of ['editor','vault','world','live','desk','studio','atlas','storage','session'])vm.runInContext(src(f+'.js'),c)
  return s=>vm.runInContext(s,c)
 }
 test('app shell and service worker only cache shipped static assets',()=>{

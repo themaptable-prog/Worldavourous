@@ -40,15 +40,21 @@ async function initVault() {
   const open = indexedDB.open("worldavourous-1"+(baseURL.pathname==="/"?"":baseURL.pathname), 1);
   open.onupgradeneeded = () => open.result.createObjectStore("local");
   db = await dbRequest(open);
-  const candidate = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  const tx = db.transaction("local", "readwrite"), store = tx.objectStore("local");
-  deviceKey = await dbRequest(store.get("key"));
-  if (!deviceKey) {
-    deviceKey = candidate;
-    store.put(candidate, "key");
+  if(typeof BroadcastChannel!=="undefined"){
+    lockChannel=new BroadcastChannel("wvlock-"+baseURL.pathname)
+    lockChannel.onmessage=async()=>{await queue;if(!failed)reloadLocked()}
   }
-  const item = await dbRequest(db.transaction("local").objectStore("local").get("worlds"));
-  V = item ? unpackVault(await decrypt(item, deviceKey)) : { worlds: [], active: null, theme: "Dark", profiles: {} };
+  const candidate=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"])
+  const tx=db.transaction("local","readwrite"),store=tx.objectStore("local")
+  const [salt,key,item]=await Promise.all(["salt","key","worlds"].map(k=>dbRequest(store.get(k))))
+  lockSalt=salt||null
+  if(salt)V=await unlockLibrary(item)
+  else{
+    if(!key&&item)throw Error("Device key unavailable. Restore an encrypted export in another browser profile.")
+    deviceKey=key||candidate
+    if(!key)store.put(deviceKey,"key")
+    V=item?unpackVault(await decrypt(item,deviceKey)):{worlds:[],active:null,theme:"Dark",profiles:{}}
+  }
   revision = item?.revision || 0;
 }
 async function encrypt(data, key) {
@@ -66,7 +72,7 @@ function save() {
   if (!V || failed) return;
   dirty++;
   if (saving) return queue;
-  saving = true;
+  saving = true;refreshSaveState();
   queue = (async () => {
     try {
       while (dirty) {
@@ -75,7 +81,7 @@ function save() {
         await new Promise((ok, no) => {
           const tx = db.transaction("local", "readwrite"), store = tx.objectStore("local"), get = store.get("worlds");
           tx.oncomplete = () => {
-            revision++;
+            revision++;lastStoreTime=Date.now();
             ok();
           };
           tx.onabort = () => no(Error("Another tab saved, or storage is full. Export a backup before reloading."));
@@ -90,9 +96,9 @@ function save() {
       }
     } catch (e) {
       failed = true;
-      fault("Changes are in memory only. " + e.message);
+      fault("Changes are in memory only. " + e.message);$("fault").append(Object.assign(document.createElement("button"),{textContent:"Export recovery copy",onclick:libraryView}));
     } finally {
-      saving = false;
+      saving = false;refreshSaveState();
     }
   })();
   return queue;
@@ -115,6 +121,7 @@ function pickWorld(code, write = true) {
   if (live) disconnect();
   S = V.worlds.find((w) => w.uid === code);
   if (!S) return;
+  const migrated=!S.facts;initCampaign();
   V.active = code;
   names = Object.keys(S.people);
   person = names[0] || "";
@@ -131,19 +138,19 @@ function pickWorld(code, write = true) {
   dismiss();
   $("grid").className="grid";
   closeSide();
-  reindex(S.name === "The Salt Coast" && !Object.keys(S.first).length, write);
+  reindex(S.name === "The Salt Coast" && !Object.keys(S.first).length, write||migrated);
   render();
   route(false);
 }
 function checkpoint() {
-  const { rows, links, ledger, events, maps, next, dates, supply } = S;
-  S.archive.unshift(structuredClone({ rows, links, ledger, events, maps, next, dates, supply, when: time() }));
+  const { rows, links, ledger, events, maps, next, dates, supply, facts, routes, stock, transactions, calendar, scene, recaps, assets, agenda, identities } = S;
+  S.archive.unshift(structuredClone({ rows, links, ledger, events, maps, next, dates, supply, facts, routes, stock, transactions, calendar, scene, recaps, assets, agenda, identities, when: time() }));
   S.archive.length = Math.min(8, S.archive.length);
 }
 function undo() {
   if (!S.archive.length || !confirm("Restore the last content revision? Releases are kept separately.")) return;
   const v = S.archive.shift();
-  Object.assign(S, { ...v, next: Math.max(S.next, v.next) });
+  Object.assign(S, { ...v, next: Math.max(S.next, v.next) });initCampaign();
   reindex();
   dismiss();
   go(S.rows[0].id);
@@ -153,7 +160,7 @@ function askWorld() {
 }
 function libraryView() {
   closeSide();
-  modal("Universes & backups", '<p>Worlds stay in this browser. An encrypted backup protects against clearing storage or losing your device.</p><div class="row wrap">' + btn("New universe", "askWorld()", "plus", "primary") + btn("Restore backup", "backupDialog(true)", "down", "outline") + btn("Sample coast", "newWorld('The Salt Coast',true)", "book", "outline") + "</div>" + V.worlds.map((w, i) => '<div class="box row between wrap"><div><h3>' + esc(w.name) + "</h3><small>" + w.rows.length + " records · " + w.history.length + " release events</small></div>" + btn(w === S ? "Current" : "Open", "pickWorld(V.worlds[" + i + "].uid)", "arrow", w === S ? "active" : "outline") + "</div>").join("") + (S ? '<div class="foot stack"><h3>' + esc(S.name) + '</h3><div class="minirow">' + btn("Export encrypted backup", "backupDialog(false)", "down", "primary") + btn("Duplicate", "duplicateWorld()", "book", "outline") + btn("Rename", "renameWorld()", "edit", "outline") + (S.archive.length ? btn("Undo last content change", "undo()", "back", "outline") : "") + btn("Delete universe", "deleteWorld()", "close", "warn") + "</div></div>" : "") + '<small id="capacity">Checking browser storage…</small>' + btn("Request persistent storage", "persist()", "lock", "outline"));
+  modal("Universes & backups", storageTools()+'<p>Worlds stay in this browser. An encrypted backup protects against clearing storage or losing your device.</p><div class="row wrap">' + btn("New universe", "askWorld()", "plus", "primary") + btn("Restore backup", "backupDialog(true)", "down", "outline") + btn("Sample coast", "newWorld('The Salt Coast',true)", "book", "outline") + "</div>" + V.worlds.map((w, i) => '<div class="box row between wrap"><div><h3>' + esc(w.name) + "</h3><small>" + w.rows.length + " records · " + w.history.length + " release events</small></div>" + btn(w === S ? "Current" : "Open", "pickWorld(V.worlds[" + i + "].uid)", "arrow", w === S ? "active" : "outline") + "</div>").join("") + (S ? '<div class="foot stack"><h3>' + esc(S.name) + '</h3><div class="minirow">' + btn("Export encrypted backup", "backupDialog(false)", "down", "primary") + btn("Duplicate", "duplicateWorld()", "book", "outline") + btn("Rename", "renameWorld()", "edit", "outline") + (S.archive.length ? btn("Undo last content change", "undo()", "back", "outline") : "") + btn("Delete universe", "deleteWorld()", "close", "warn") + "</div></div>" : "") + '<small id="capacity">Checking browser storage…</small>' + btn("Request persistent storage", "persist()", "lock", "outline"));
   capacity();
 }
 async function capacity() {
@@ -225,7 +232,7 @@ async function backup(read) {
       const a = document.createElement("a");
       a.download = "Worldavourous-" + (new Date()).toISOString().slice(0, 10) + ".wvault";
       a.href = URL.createObjectURL(new Blob([JSON.stringify({ format: "WV1", salt: b64(salt), iv: b64(out.iv), data: b64(new Uint8Array(out.bytes)) })]));
-      a.click();
+      a.click();S.backupAt=time();save();
       setTimeout(() => URL.revokeObjectURL(a.href), 4e3);
       dismiss();
     }
@@ -235,7 +242,7 @@ async function backup(read) {
 }
 function validateWorld(w) {
   function visit(v, k) {
-    if (["__proto__", "prototype", "constructor"].includes(k)) throw Error();
+    if (["__proto__"].includes(k)) throw Error();
     if (v && typeof v === "object") for (let [key, value] of Object.entries(v)) visit(value, key);
   }
   visit(w, "");
@@ -247,10 +254,10 @@ function validateWorld(w) {
   for (let m of w.maps) if (!safeAsset(m.image)) throw Error();
   w.archive = [];
   for (const [word, record] of Object.entries(w.first || {})) {
-    if (!Number.isSafeInteger(record[0]) || !/^(top|b[0-9-]+)$/.test(record[1])) throw Error();
+    if (!Number.isSafeInteger(record[0]) || !/^(top|b[0-9-]+|x[a-f0-9]{32})$/.test(record[1])) throw Error();
   }
   if (!w.weights.every((n) => Number.isFinite(n))) throw Error();
   for (const l of w.links) if (!Number.isSafeInteger(l.a) || !Number.isSafeInteger(l.b)) throw Error();
   for (const m of w.maps) for (const p of m.pins) if (!Number.isSafeInteger(p.to)) throw Error();
-  w.work = w.work.map(Number);
+  validateCampaign(w);w.work = w.work.map(Number);
 }

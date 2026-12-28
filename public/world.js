@@ -36,7 +36,10 @@ function archiveRecord() {
   S.links = S.links.filter((l) => l.a !== id && l.b !== id);
   S.maps.forEach((m) => m.pins = m.pins.filter((p) => p.to !== id));
   S.events = S.events.filter((e) => e.to !== id);
-  S.first = Object.fromEntries(Object.entries(S.first).filter(([, f]) => f[0] !== id));
+  S.facts=S.facts.filter(f=>f.owner!==id)
+  S.stock=S.stock.filter(x=>![x.site,x.product,x.input].includes(id))
+  S.routes=S.routes.filter(x=>![x.from,x.to,x.via,x.product,x.carrier].includes(id))
+  S.scene=S.scene.filter(k=>k!==id)
   reindex();
   go(S.rows[0].id);
 }
@@ -112,6 +115,7 @@ function generateTown() {
     return r.id;
   };
   let town = create("Town", name, summary || "Estimate homes and travel in Workshop.");
+  byId(town).model=[...S.work];
   for (let c of document.querySelectorAll(".slot:checked")) {
     let type = ["Person", "Person", "Place", "Place", "Guild", "Trade", "Faction", "History"][+c.value], rid = create(type, name + " · " + c.parentElement.textContent, prompts[type].join("\n"));
     S.links.push({ a: town, b: rid, rel: "includes" });
@@ -181,7 +185,7 @@ function atlas() {
 function removeMap() {
   if (confirm("Remove this map and its pins?")) {
     checkpoint();
-    S.maps.splice(mapNo, 1);
+    S.maps.splice(mapNo, 1);mapNo=0;mapSpot="";sketch=[];reindex();route();
     save();
     render();
   }
@@ -194,7 +198,8 @@ async function addMap() {
     let image = await readFile($("image").files[0]);
     if (!image.startsWith("data:image")) throw Error("Use an image.");
     checkpoint();
-    mapNo = S.maps.push({ image, name: $("mapName").value, pins: [] }) - 1;
+    mapNo = S.maps.push({ image, key:uid(), name: $("mapName").value, pins: [], lines:[],scale:100,hidden:[] }) - 1;
+    sketch=[];mapSpot="";reindex();route();
     save();
     dismiss();
     render();
@@ -218,7 +223,7 @@ function addPin(x, y) {
 }
 function pinInfo(i) {
   let p = S.maps[mapNo].pins[i];
-  modal("Map pin " + (i + 1), "<p>" + esc(p.note) + "</p>" + btn("Open record", "dismiss();go(" + Number(p.to) + ")", "link", "primary") + btn("Remove pin", "checkpoint();S.maps[mapNo].pins.splice(" + i + ",1);save();dismiss();render()", "close", "warn"));
+  modal("Map pin " + (i + 1), "<p>" + esc(p.note) + "</p>" + btn("Open record", "dismiss();go(" + Number(p.to) + ")", "link", "primary") + btn("Remove pin", "checkpoint();S.maps[mapNo].pins.splice(" + i + ",1);reindex();dismiss();render()", "close", "warn"));
 }
 //! Reusable per-period production and delivery model. Preview is pure, posting is explicit.
 function shipment(a) {

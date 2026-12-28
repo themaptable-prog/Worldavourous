@@ -1,0 +1,32 @@
+
+#vaultState{cursor:pointer}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px;max-height:195px;overflow:auto;border:1px solid var(--line);padding:12px;border-radius:9px}
+.checks label{display:flex;align-items:center;gap:7px}
+.checks input{width:auto;margin:0}
+.tabs{padding-bottom:10px;border-bottom:1px solid var(--line)}
+.sheet.stack .box{margin:0;overflow-wrap:anywhere}
+.sheet.stack h1{font-size:clamp(25px,3vw,38px)}
+.sheet.stack p,.box p{white-space:pre-wrap;overflow-wrap:anywhere}
+.sheet.stack .box:has(.minirow){border-left:3px solid var(--mint)}
+.graph{width:100%;background:radial-gradient(ellipse,var(--mix),transparent 74%);min-height:155px}
+.graph text{text-anchor:middle;font:12px Georgia,serif;fill:var(--ink)}
+.graph path{stroke:var(--mut);stroke-dasharray:3 3;fill:none}
+.graph rect{fill:var(--panel);stroke:var(--acc);transition:.2s}
+.graph g[tabindex]{cursor:pointer}
+.graph g:is(:hover,:focus) rect{fill:var(--raised);stroke-width:3px}
+#right button.hit{font-size:12px;white-space:normal;text-align:left;display:block;padding:8px 0;line-height:1.5;border-bottom:1px solid var(--line)}
+#right .minirow{margin:7px 0}
+mark{color:var(--on);background:var(--acc);border-radius:3px}
+.chart{max-height:62vh;overflow:auto;border-radius:10px;background:var(--panel)}
+.chart .map{margin:0;max-width:none}
+.drawing{position:absolute;pointer-events:none;inset:0;width:100%;height:100%}
+#main .chart .map button:hover{transform:translate(-50%,-50%) scale(1.2)}
+.projector{text-align:center;background:var(--panel)}
+.projector :is(img,video){max-height:73vh;max-width:100%;object-fit:contain}
+.previewfile{cursor:zoom-in}
+#passage{margin-top:14px}
+#head nav{overflow-x:auto;min-width:0}
+#head nav button{flex-shrink:0}
+@media(max-width:550px){#head nav button{font-size:12px;padding:0 4px}#head nav{gap:2px}#head .status{display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+

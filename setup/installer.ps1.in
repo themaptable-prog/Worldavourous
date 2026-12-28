@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $script:Step = 'startup'
-$script:Release = '2026.12.28.3'
+$script:Release = '2026.12.29.1'
 $script:NodeVersion = 'not detected'
 $script:LastExit = '-'
 $script:Reason = 'UNEXPECTED'
@@ -191,7 +191,7 @@ function Install-WorldTools {
 }
 function Test-WorldBuild([string]$Path) {
  Set-WorldStep 'Application tests' 'CHECK'
- [void](Invoke-WorldProgram $script:NodeExe @('--test','tests/release.test.js'))
+ [void](Invoke-WorldProgram $script:NodeExe @('--test','tests/release.test.js','tests/campaign.test.js'))
  $script:Checks+='tests'
  Set-WorldStep 'Compile Worker and check bindings without publishing' 'BUILD'
  [void](Invoke-WorldProgram $script:NodeExe @($script:Wrangler,'deploy','--dry-run','--config',$Path))
