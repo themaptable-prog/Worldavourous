@@ -1,4 +1,4 @@
-const releaseNumber='2026.12.29.1'
+const releaseNumber='2026.12.29.4'
 const baseURL=new URL('./',location.href)
 const isLocal=/^127\./.test(location.hostname)||location.hostname==='localhost'
 const localPrefs='worldavourous.setup.'+baseURL.pathname

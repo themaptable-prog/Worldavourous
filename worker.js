@@ -1,6 +1,6 @@
 // Single small-group service. SQLite holds account metadata only. Live rooms exist in memory.
 import {DurableObject} from 'cloudflare:workers'
-const version='2026.12.29.1', enc=new TextEncoder(), hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('')
+const version='2026.12.29.4', enc=new TextEncoder(), hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('')
 const random=(n=32)=>hex(crypto.getRandomValues(new Uint8Array(n)))
 const sha=async s=>hex(await crypto.subtle.digest('SHA-256',enc.encode(s)))
 const reply=(o,status=200,extra={})=>Response.json(o,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...extra}})
@@ -36,11 +36,68 @@ function mailFailure(e){
  const c=Object.hasOwn(mailAdvice,e?.code)?e.code:e instanceof TypeError?'MAIL_PAYLOAD':'MAIL_UNKNOWN'
  return reply({error:c+' · '+mailAdvice[c],code:c},502)
 }
+// A standalone document. No app boot, vault, manifest, redirect or device login.
+function approvalPage(){
+ const nonce=random(16)
+ const page=`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worldavourous · Sign-in</title><link rel="icon" href="data:,">
+<style nonce="${nonce}">
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#213648,#101623 70%);color:#fff7e4;font:17px/1.55 system-ui;text-align:center;padding:20px}
+main{width:min(100%,438px);padding:42px 24px;border:1px solid #dac18a52;border-radius:22px;background:#172130;box-shadow:0 20px 85px #0003}
+svg{width:68px;color:#edca82}small{display:block;color:#edca82;font-size:12px;letter-spacing:.22em;text-transform:uppercase;margin:.8rem 0 1.8rem}
+h1{font:normal clamp(1.75rem,7vw,2.25rem)/1.2 Georgia,serif;margin:0}p{color:#cad7e2;margin:14px auto 0;max-width:32ch}main[data-ok] h1{color:#9ae6cc}
+</style><main><svg aria-hidden="true" viewBox="0 0 72 60" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"><path fill="currentColor" stroke="none" d="M39 2a15 15 0 1 0 11 22A16 16 0 0 1 39 2M51 6l1.5 5 5 1.5-5 1.5-1.5 5-1.5-5-5-1.5 5-1.5Z"/><path d="M36 40Q25 31 8 32v17q17-1 28 7 11-8 28-7V32Q47 31 36 40v16M3 37v17q16-1 25 3m16 0q9-4 25-3V37"/></svg>
+<small>Worldavourous</small><div role="status"><h1>Checking your link…</h1><p>Keep this page open for a moment.</p></div>
+<noscript>Open the email link in a browser with JavaScript enabled.</noscript></main>
+<script nonce="${nonce}">
+let ticket="", started=false, generation=0
+function readLink(){
+ generation++
+ ticket=location.hash.slice(1)
+ try{history.replaceState(null,"",location.pathname)}catch{}
+ started=false
+ delete document.querySelector("main").dataset.ok
+ show("Checking your link…","Keep this page open for a moment.")
+ approve()
+}
+function show(title,detail){
+ document.querySelector("h1").textContent=title
+ document.querySelector("p").textContent=detail
+}
+async function approve(){
+ if(started||document.prerendering||document.visibilityState!=="visible"||self!==top)return
+ started=true
+ const attempt=generation
+ if(!/^[a-f0-9]{64}$/.test(ticket))return show("Incomplete link","Open the full link from your sign-in email.")
+ try{
+  const r=await fetch("/api/approve",{method:"POST",credentials:"omit",redirect:"error",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket})})
+  if(attempt!==generation)return
+  if(r.status===410)return show("Link no longer active","It was used, cancelled or expired. Check your original session before requesting another link.")
+  if(!r.ok||!(await r.json()).approved)throw Error()
+  if(attempt!==generation)return
+  document.querySelector("main").dataset.ok="yes"
+  show("Sign-in approved","Your original session will sign in automatically. You can close this page.")
+ }catch{if(attempt===generation)show("Couldn’t confirm approval","Check your original session and connection, then reopen the email link if needed.")}
+}
+document.addEventListener("visibilitychange",approve)
+document.addEventListener("prerenderingchange",approve)
+window.addEventListener("hashchange",readLink)
+readLink()
+</script></html>`
+ return new Response(page,{headers:{
+  'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+  'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','X-Robots-Tag':'noindex, nofollow',
+  'Content-Security-Policy':`default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`
+ }})
+}
+
 export default {
  async fetch(req,env){
   const url=new URL(req.url)
   if(!url.pathname.startsWith('/api/'))return env.ASSETS.fetch(req)
   if(url.origin!==env.ORIGIN)return bad('Wrong site origin',403)
+  if(url.pathname==='/api/approval'&&req.method==='GET')return approvalPage()
   if(url.pathname==='/api/health'){
    try{
     const ready=await env.DESK.get(env.DESK.idFromName('accounts-v1')).ready()
@@ -66,6 +123,7 @@ export class Desk extends DurableObject{
   this.hmac=crypto.subtle.importKey('raw',enc.encode(this.db('SELECT secret FROM config')[0].secret),{name:'HMAC',hash:'SHA-256'},false,['sign'])
   this.db('CREATE TABLE IF NOT EXISTS member (uid TEXT PRIMARY KEY, address TEXT UNIQUE)')
   this.db('CREATE TABLE IF NOT EXISTS pending (ticket TEXT PRIMARY KEY, proof TEXT, address TEXT, expires INTEGER)')
+  this.db('CREATE TABLE IF NOT EXISTS signin (id TEXT PRIMARY KEY, ticket TEXT UNIQUE, proof TEXT, address TEXT, expires INTEGER, approved INTEGER)')
   this.db('CREATE TABLE IF NOT EXISTS device (sid TEXT PRIMARY KEY, did TEXT, uid TEXT, expires INTEGER)')
   this.db('CREATE TABLE IF NOT EXISTS throttle (id TEXT PRIMARY KEY, hits INTEGER, expires INTEGER)')
  }
@@ -82,8 +140,8 @@ export class Desk extends DurableObject{
   await this.env.EMAIL.send({from:this.env.FROM,to,subject,text})
  }
  async alarm(){
-  for(const t of ['pending','device','throttle'])this.db('DELETE FROM '+t+' WHERE expires<=?',Date.now())
-  if(['pending','device','throttle'].some(t=>this.db('SELECT 1 FROM '+t+' LIMIT 1').length))await this.ctx.storage.setAlarm(Date.now()+3600000)
+  for(const t of ['pending','signin','device','throttle'])this.db('DELETE FROM '+t+' WHERE expires<=?',Date.now())
+  if(['pending','signin','device','throttle'].some(t=>this.db('SELECT 1 FROM '+t+' LIMIT 1').length))await this.ctx.storage.setAlarm(Date.now()+3600000)
  }
  async fetch(req){
   const path=new URL(req.url).pathname.slice(5),env=this.env
@@ -103,29 +161,54 @@ export class Desk extends DurableObject{
    catch(e){return mailFailure(e)}
   }
   if(path==='request'){
+   if(b.flow!=='approve')return bad('Close all Worldavourous windows and reopen the updated app to request a new link.',409)
    if(!validMail(b.email)||!key(b.proof))return bad('Check email address and device')
    const email=b.email.toLowerCase(),address=await this.tag(email),ip=await this.tag('ip:'+req.headers.get('CF-Connecting-IP'))
    if(!this.limit(ip,16,900000)||!this.limit(address,4,900000)||!this.limit('mail',250,3600000))return bad('Request limit reached. Please wait before retrying.',429)
-   const link=random(),ticket=await sha(link)
-   this.db('INSERT INTO pending VALUES(?,?,?,?)',ticket,b.proof,address,now+600000)
+   const link=random(),ticket=await sha(link),id=random(),expires=now+600000
+   const ref=id.slice(0,8).toUpperCase()
+   this.db('INSERT INTO signin VALUES(?,?,?,?,?,0)',id,ticket,b.proof,address,expires)
    try{
-    await this.mail(email,'Sign in to Worldavourous','Open this link in the browser that requested it, then confirm. It expires in 10 minutes.\n\n'+env.ORIGIN+'/#verify/'+link+'\n\nIf you did not request this, ignore this message.')
-    return reply({sent:true})
-   }catch(e){this.db('DELETE FROM pending WHERE ticket=?',ticket);return mailFailure(e)}
+    await this.mail(email,'Worldavourous sign-in · '+ref,
+     'Only open this link if you just requested sign-in and your Worldavourous screen shows '+ref+'.\n\nOpening this link immediately approves that session. You can use any browser. The link expires in 10 minutes.\n\n'+env.ORIGIN+'/api/approval#'+link+'\n\nIf you did not start this request, ignore the message. Never forward this link.')
+    return reply({sent:true,id,expires})
+   }catch(e){this.db('DELETE FROM signin WHERE id=?',id);return mailFailure(e)}
+  }
+  if(path==='approve'){
+   if(!key(b.ticket))return bad()
+   const ticket=await sha(b.ticket)
+   const approved=this.db('UPDATE signin SET approved=1,ticket=NULL WHERE ticket=? AND approved=0 AND expires>? RETURNING approved',ticket,Date.now())
+   return approved.length?reply({approved:true}):bad('Link no longer active',410)
   }
   const cookie=(s,age)=>'wv_device='+s+'; Path=/; Max-Age='+age+'; HttpOnly; SameSite=Strict'+(env.ORIGIN.startsWith('https:')?'; Secure':'')
-  if(path==='verify'){
-   if(!key(b.ticket)||!key(b.secret))return bad()
-   const t=await sha(b.ticket),proof=await sha(b.secret),sid=random(),hash=await sha(sid)
-   let ok=this.ctx.storage.transactionSync(()=>{
-    const q=this.db('DELETE FROM pending WHERE ticket=? AND proof=? AND expires>? RETURNING address',t,proof,Date.now())[0]
-    if(!q)return false
+  if(path==='claim'||path==='cancel'){
+   if(!key(b.id)||!key(b.secret))return bad()
+   const proof=await sha(b.secret)
+   if(path==='cancel'){
+    this.db('DELETE FROM signin WHERE id=? AND proof=?',b.id,proof)
+    return reply({ok:true})
+   }
+   const current=await sha(req.headers.get('cookie')?.match(/(?:^|;\s*)wv_device=([a-f0-9]{64})/)?.[1]||'')
+   const token=random(),hash=await sha(token)
+   const state=this.ctx.storage.transactionSync(()=>{
+    const time=Date.now()
+    const q=this.db('SELECT approved,address FROM signin WHERE id=? AND proof=? AND expires>?',b.id,proof,time)[0]
+    if(!q)return 'expired'
+    if(this.db('SELECT 1 FROM device WHERE sid=? AND expires>?',current,time).length){
+     this.db('DELETE FROM signin WHERE id=?',b.id)
+     return 'existing'
+    }
+    if(!q.approved)return 'waiting'
+    this.db('DELETE FROM signin WHERE id=?',b.id)
     this.db('INSERT OR IGNORE INTO member VALUES (?,?)',random(16),q.address)
     const {uid}=this.db('SELECT uid FROM member WHERE address=?',q.address)[0]
-    this.db('INSERT INTO device VALUES(?,?,?,?)',hash,random(12),uid,now+2592000000)
-    return true
+    this.db('INSERT INTO device VALUES(?,?,?,?)',hash,random(12),uid,time+2592000000)
+    return 'complete'
    })
-   return ok?reply({ok:true},200,{'Set-Cookie':cookie(sid,2592000)}):bad('Expired, used or opened on another device.',401)
+   if(state==='waiting')return reply({pending:true},202)
+   if(state==='existing')return bad('This browser already has a session.',409)
+   if(state==='expired')return bad('Request expired, cancelled or already used.',410)
+   return reply({ok:true},200,{'Set-Cookie':cookie(token,2592000)})
   }
   const sid=await sha(req.headers.get('cookie')?.match(/(?:^|;\s*)wv_device=([a-f0-9]{64})/)?.[1]||'')
   const user=this.db('SELECT device.*,member.address FROM device JOIN member ON member.uid=device.uid WHERE sid=? AND expires>?',sid,now)[0]
@@ -139,6 +222,7 @@ export class Desk extends DurableObject{
     this.db('DELETE FROM member WHERE uid=?',uid)
     this.db('DELETE FROM device WHERE uid=?',uid)
     this.db('DELETE FROM pending WHERE address=?',user.address)
+    this.db('DELETE FROM signin WHERE address=?',user.address)
     this.db('DELETE FROM throttle WHERE id=?',user.address)
    }else this.db('DELETE FROM device WHERE uid=? AND did=?',uid,did)
    for(let room of this.rooms.values()){

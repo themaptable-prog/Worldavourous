@@ -64,6 +64,7 @@ async function start() {
     await identity();
     welcome();
     special(h);
+    resumeApproval();
   } else {
     const query=new URLSearchParams(location.search)
     const explicit=query.has("setup")
@@ -75,7 +76,8 @@ async function start() {
     if(explicit||!established)showSetup()
     else restore()
     identity().then(() => {
-      if(!live&&S&&!$("grid").classList.contains("portal"))header();else if(me&&!explicit&&!established)openHome();
+      resumeApproval();
+      if(!live&&S&&!$("grid").classList.contains("portal"))header();else if(me&&!explicit&&!established)openHome();else if(me&&document.querySelector("#main .welcome"))welcome();
     });
   }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => fault("Offline installation is unavailable in this browser."));
@@ -88,14 +90,3 @@ async function start() {
   };
 }
 start().catch((e) => fault("Unable to open local storage. " + e.message));
-//! Completing the email in another tab must not overwrite an open editor.
-window.addEventListener("storage", async (e) => {
-  if (e.key === "wv-pending" && e.newValue === null) {
-    await identity();
-    if (me && !live) {
-      if(S&&!$("grid").classList.contains("portal"))header();
-      if ($("mailStatus")) dismiss();
-      toast("This browser is signed in");
-    }
-  }
-});

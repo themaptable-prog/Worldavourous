@@ -5,7 +5,7 @@ from pathlib import Path
 from functools import partial
 ROOT=Path(__file__).resolve().parent
 SETTINGS=ROOT.parent/'settings.json'
-VERSION='2026.12.29.1'
+VERSION='2026.12.29.4'
 TOKEN=secrets.token_urlsafe(32)
 app=None
 lock=threading.RLock()

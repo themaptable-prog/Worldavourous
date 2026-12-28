@@ -1,4 +1,4 @@
-const cache = "worldavourous-2026.12.29.1";
+const cache = "worldavourous-2026.12.29.4";
 const paths = ["/", "/storage.js","/desk.js","/studio.js","/atlas.js","/session.js","/studio.css","/art/cover.png", "/setup.css","/setup.js","/install.js","/style.css", "/manifest.webmanifest", "/favicon.ico", "/editor.js", "/vault.js", "/world.js", "/start.js", "/live.js", "/nacl-fast.min.js", ...["Tideglass", "Willowreach", "Sunroad", "Nightfall"].map((n) => "/art/" + n + ".webp"), ...[64, 180, 192, 512].map((n) => "/art/moon-" + n + ".png")];
 const root=new URL(self.registration.scope)
 const prefix=cache+"@"+root.pathname

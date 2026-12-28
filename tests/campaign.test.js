@@ -64,13 +64,13 @@ test('encrypted vote, acknowledgement, role enforcement, delegated reveal once, 
 function backend(){
  const store=new DatabaseSync(':memory:')
  const ctx={storage:{sql:{exec:(q,...v)=>({toArray:()=>store.prepare(q).all(...v)})},getAlarm:async()=>1,transactionSync:f=>f()}}
- const code=src('worker.js').replace(/^import .*$/m,'').replace('export default','const svc=').replace('export class','class')+'\nDesk'
- const Desk=vm.runInNewContext(code,{crypto:webcrypto,Response,URL,TextEncoder,DurableObject:class{constructor(ctx,env){Object.assign(this,{ctx,env})}}})
+ const code=src('worker.js').replace(/^import .*$/m,'').replace('export default','const svc=').replace('export class','class')+'\n({Desk,svc})'
+ const {Desk,svc}=vm.runInNewContext(code,{crypto:webcrypto,Response,URL,TextEncoder,DurableObject:class{constructor(ctx,env){Object.assign(this,{ctx,env})}}})
  const messages=[]
  const env={TEST_HASH:hash('a'.repeat(64)),TEST_UNTIL:Date.now()+900000,ORIGIN:'https://example.org',FROM:'sender@example.org',EMAIL:{send:async m=>messages.push(m)}}
  const desk=new Desk(ctx,env)
  const call=(path,body,cookie='')=>desk.fetch(new Request('https://example.org/api/'+path,{method:'POST',headers:{cookie},body:JSON.stringify(body)}))
- return {call,messages,desk,env}
+ return {call,messages,desk,env,svc}
 }
 const hash=s=>createHash('sha256').update(s).digest('hex')
 test('one message diagnostic requires a valid temporary token and redacts service failure details',async()=>{
@@ -78,30 +78,70 @@ test('one message diagnostic requires a valid temporary token and redacts servic
  assert.equal((await call('mailtest',{...payload,token:'f'.repeat(64)})).status,403)
  assert.equal((await call('mailtest',payload)).status,200)
  assert.equal((await call('mailtest',payload)).status,429)
- assert.equal(messages.length,1);assert.doesNotMatch(messages[0].text,/#verify/)
+ assert.equal(messages.length,1);assert.doesNotMatch(messages[0].text,/approval#/)
  env.EMAIL.send=async()=>{throw Object.assign(Error('secret'),{code:'E_RECIPIENT_PLAN_RESTRICTED'})}
- const response=await call('request',{email:payload.email,proof:hash('b')})
+ const response=await call('request',{flow:'approve',email:payload.email,proof:hash('b')})
  const result=await response.json();assert.equal(result.code,'E_RECIPIENT_PLAN_RESTRICTED');assert.doesNotMatch(result.error,/secret/)
 })
-test('mock inbox checks device proof, replay, expiry, device removal and account deletion',async()=>{
+test('email page stays separate and GET never approves a session',async()=>{
+ const {svc,env}=backend()
+ const url=env.ORIGIN+'/api/approval'
+ const page=await svc.fetch(new Request(url),env)
+ assert.equal(page.status,200)
+ assert.equal(page.headers.get('cache-control'),'no-store')
+ assert.equal(page.headers.get('set-cookie'),null)
+ assert.equal(page.headers.get('location'),null)
+ assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/)
+ const html=await page.text()
+ assert.doesNotMatch(html,/<button|window\.open|location\.(replace|assign)|\/api\/claim|start\.js|localStorage/i)
+ assert.match(html,/credentials:"omit"/)
+ assert.equal((await svc.fetch(new Request(env.ORIGIN+'/api/approve'),env)).status,403)
+})
+test('mock inbox only approves the matching request, with one atomic claim',async()=>{
  const {call,desk,messages}=backend(),secret='2'.repeat(64)
  async function request(){
-  assert.equal((await call('request',{email:'user@example.org',proof:hash(secret)})).status,200)
-  return messages.at(-1).text.split('#verify/')[1].slice(0,64)
+  const res=await call('request',{flow:'approve',email:'user@example.org',proof:hash(secret)})
+  assert.equal(res.status,200)
+  const {id}=await res.json(),mail=messages.at(-1).text
+  assert.ok(mail.includes(id.slice(0,8).toUpperCase()))
+  assert.ok(!mail.includes(id)&&!mail.includes(secret))
+  const ticket=mail.match(/\/api\/approval#([a-f0-9]{64})/)[1]
+  return {ticket,claim:{id,secret}}
  }
- const ticket=await request()
- assert.equal((await call('verify',{ticket,secret:'1'.repeat(64)})).status,401)
- const login=await call('verify',{ticket,secret}),cookie=login.headers.get('set-cookie').split(';')[0]
- assert.equal((await call('verify',{ticket,secret})).status,401)
- const stale=await request();desk.db('UPDATE pending SET expires=0')
- assert.equal((await call('verify',{ticket:stale,secret})).status,401)
- const other=(await call('verify',{ticket:await request(),secret})).headers.get('set-cookie').split(';')[0]
+ const a=await request(),b=await request()
+ assert.equal((await call('claim',a.claim)).status,202)
+ const approve=await call('approve',{ticket:a.ticket})
+ assert.equal(approve.status,200)
+ assert.equal(approve.headers.get('set-cookie'),null)
+ assert.equal(desk.db('SELECT * FROM device').length,0)
+ assert.equal((await call('approve',{ticket:a.ticket})).status,410)
+ assert.equal((await call('claim',{...a.claim,secret:'1'.repeat(64)})).status,410)
+ assert.equal((await call('claim',b.claim)).status,202)
+ const results=await Promise.all([call('claim',a.claim),call('claim',a.claim)])
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,410])
+ const cookie=results.find(r=>r.ok).headers.get('set-cookie').split(';')[0]
+ await call('approve',{ticket:b.ticket})
+ const other=(await call('claim',b.claim)).headers.get('set-cookie').split(';')[0]
  const me=await (await call('me',{},cookie)).json()
  assert.equal(me.devices.length,2)
  await call('revoke',{did:me.did},other)
  assert.equal((await call('me',{},cookie)).status,401)
+ const c=await request()
  assert.equal((await call('delete',{confirm:'DELETE'},other)).status,200)
  assert.equal((await call('me',{},other)).status,401)
+ assert.equal((await call('approve',{ticket:c.ticket})).status,410)
  assert.equal(desk.db('SELECT * FROM member').length,0)
 })
-
+test('cancellation and expiry invalidate both sides of a sign-in',async()=>{
+ const {call,desk,messages}=backend(),secret='3'.repeat(64)
+ for(const action of ['cancel','expire','expire-after-approval']){
+  const {id}=await (await call('request',{flow:'approve',email:'test@example.org',proof:hash(secret)})).json()
+  const ticket=messages.at(-1).text.match(/approval#([a-f0-9]{64})/)[1]
+  if(action==='expire-after-approval')await call('approve',{ticket})
+  if(action==='cancel')await call('cancel',{id,secret})
+  else desk.db('UPDATE signin SET expires=0')
+  assert.equal((await call('approve',{ticket})).status,410)
+  assert.equal((await call('claim',{id,secret})).status,410)
+ }
+ assert.equal(desk.db('SELECT * FROM device').length,0)
+})

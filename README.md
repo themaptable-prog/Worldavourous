@@ -1,4 +1,4 @@
-# Worldavourous · v2026.12.29.1
+# Worldavourous · v2026.12.29.4
 
 A local-first campaign notebook, atlas, world workshop and live handout service. This is a first runnable release for a private playtest. Source, artwork and launchers are included. No Cloudflare account credentials or pre-existing campaign files are included.
 
@@ -51,6 +51,10 @@ Use arrow keys and Enter or select a number. Approvals default to No. Where a va
 - **Connected tools** reserves space for TableVeil and D&D Beyond / Wizards. These controls are informational. There is no external authorisation, import or sync.
 
 ## At the table
+
+**Email approval** — Keep the original tab or app open. Check the eight-character reference against your email before opening the link. Opening it in any JavaScript-enabled browser immediately approves that request. The original session signs in automatically when connected. Return to the app if your phone paused it. No code entry or confirmation button is needed. If you close the requesting tab, request a new email. Ignore unsolicited links and never forward one.
+
+A plain mail preview fetch cannot approve a session. A scanner that runs JavaScript in a visible browser can approve a request. This is a limitation of automatic approval. The email viewer never receives the requesting session secret or a new account cookie.
 
 1. Open the deployed site, sign in on the creator device, open a universe, then select **Run → Start hosting**. Keep the source device online and awake. You can host without an atlas or encounter loaded.
 2. Choose **Invite**. A blank email gives a reusable application link for players. An email gives an account-bound invitation for one seat, with the selected role. Invitations expire in four hours at most and stop working when the room closes. Send copied links only to appropriate people.

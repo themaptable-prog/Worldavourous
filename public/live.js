@@ -1,11 +1,11 @@
-let me = null, live = null, onlineService = false, joining = "", ticket = "", lastLink = "", handoutFilter = "";
+let me = null, live = null, onlineService = false, joining = "", lastLink = "", handoutFilter = "";
 const labelFor = (k) => S.people[k] || k;
 const availableRoles = ["Player", "Co-DM", "DM", "Host"];
 async function api(path, data = {}) {
-  const r = await fetch("/api/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify(data) });
+  const r = await fetch("/api/" + path, { method: "POST", redirect: "error", signal: path === "claim" && typeof globalThis.AbortSignal?.timeout === "function" ? AbortSignal.timeout(15000) : undefined, headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify(data) });
   if (!r.headers.get("content-type")?.includes("json")) throw Error("The account service is unavailable on this site.");
   const j = await r.json();
-  if (!r.ok) throw Error(j.error || "Service unavailable");
+  if (!r.ok) throw Object.assign(Error(j.error || "Service unavailable"), { status: r.status });
   return j;
 }
 async function identity() {
@@ -17,49 +17,132 @@ async function identity() {
     me = null;
   }
 }
-async function requestLink() {
-  const el = $("mailStatus");
+const approvalKey = "wv-approval-v2";
+let approval = null, approvalTimer, sendingLink = false;
+function setApproval(value) {
+  clearTimeout(approvalTimer);
+  approval = value;
   try {
-    el.textContent = "Requesting sign-in…";
+    if (value) sessionStorage.setItem(approvalKey, JSON.stringify(value));
+    else sessionStorage.removeItem(approvalKey);
+  } catch { /* This tab can keep waiting in memory. */ }
+}
+function waitingView() {
+  return '<p>Open the email link on any device within 10 minutes. Only approve it if the email shows this reference.</p><strong class="acc">' +
+    esc(approval.id.slice(0, 8).toUpperCase()) + '</strong><p id="mailStatus" role="status">Waiting for approval… Keep this session open.</p>' +
+    btn("Cancel request", "cancelApproval()", "close", "outline");
+}
+async function requestLink() {
+  if (approval || sendingLink || me) return;
+  sendingLink = true;
+  const email = $("email").value.trim(), invite = joining;
+  $("mailStatus").textContent = "Requesting sign-in…";
+  try {
     const secret = hex(rng(32)), proof = hex(await crypto.subtle.digest("SHA-256", enc.encode(secret)));
-    await api("request", { email: $("email").value.trim(), proof });
-    localStorage.setItem("wv-pending", JSON.stringify({ secret, until: Date.now() + 6e5, invite: joining }));
-    el.textContent = "Open your latest sign-in link in this browser within ten minutes. Only this device can complete it.";
+    const { id } = await api("request", { email, proof, flow: "approve" });
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error("Update the account service before signing in.");
+    setApproval({ id, secret, until: Date.now() + 600000, invite });
+    if ($("mailStatus")) account();
+    checkApproval();
   } catch (e) {
-    el.textContent = e.message;
+    if ($("mailStatus")) $("mailStatus").textContent = e.message;
+    else toast(e.message);
+  } finally {
+    sendingLink = false;
   }
 }
-async function confirmMail() {
-  try {
-    const p = JSON.parse(localStorage.getItem("wv-pending") || "null");
-    if (!p || p.until < Date.now()) throw Error("Use the browser and profile that requested this email, or request another link.");
-    await api("verify", { secret: p.secret, ticket });
-    localStorage.removeItem("wv-pending");
-    ticket = "";
-    await identity();
-    dismiss();
-    if (p.invite) {
+function finishApproval(p, message) {
+  if (p !== approval) return;
+  const inAccount = !!$("mailStatus");
+  setApproval(null);
+  if (inAccount) {
+    if (me) dismiss();
+    else account();
+  }
+  if (me && !live) {
+    if (S && !$("grid").classList.contains("portal")) header();
+    else if (document.querySelector("#main .welcome")) welcome();
+    if (inAccount && p.invite && (!joining || joining === p.invite)) {
       joining = p.invite;
       joinPrompt();
-    } else {
-      if (S) header();
-      account();
     }
-  } catch (e) {
-    $("mailStatus").textContent = e.message;
   }
+  toast(message);
+}
+async function cancelApproval() {
+  const p = approval;
+  if (!p || p.cancelling) return;
+  p.cancelling = true;
+  try {
+    await api("cancel", { id: p.id, secret: p.secret });
+    if (approval === p && !p.claimed) finishApproval(p, "Request cancelled");
+  } catch {
+    p.cancelling = false;
+    if (approval === p) finishApproval(p, "Stopped waiting here. The email link will expire automatically.");
+  }
+}
+async function checkApproval() {
+  const p = approval;
+  if (!p || p.busy || p.cancelling) return;
+  clearTimeout(approvalTimer);
+  if (Date.now() >= p.until) return finishApproval(p, "Sign-in expired. Request a new email.");
+  p.busy = true;
+  try {
+    if (!p.claimed) {
+      try {
+        const status = await api("claim", { id: p.id, secret: p.secret });
+        if (status.pending) {
+          if ($("mailStatus")) $("mailStatus").textContent = "Waiting for approval… Keep this session open.";
+          return;
+        }
+        if (!status.ok) throw Error();
+        p.claimed = true;
+      } catch (e) {
+        // A lost response can still have set the cookie. Check before asking for a new link.
+        if (![409, 410].includes(e.status)) throw e;
+        p.claimed = true;
+      }
+    }
+    const user = await api("me");
+    if (approval !== p) return;
+    me = user;
+    onlineService = true;
+    finishApproval(p, "Signed in");
+  } catch (e) {
+    if (approval !== p) return;
+    if ([400, 401, 403].includes(e.status)) return finishApproval(p, "Sign-in unavailable. Check cookies and request a new email.");
+    if ($("mailStatus")) $("mailStatus").textContent = "Reconnecting… Keep this session open.";
+  } finally {
+    p.busy = false;
+    if (approval === p) approvalTimer = setTimeout(checkApproval, 4000);
+  }
+}
+function resumeApproval() {
+  if (approval) return;
+  try { localStorage.removeItem("wv-pending"); } catch {}
+  try {
+    const p = JSON.parse(sessionStorage.getItem(approvalKey));
+    if (p && !me && /^[a-f0-9]{64}$/.test(p.id) && /^[a-f0-9]{64}$/.test(p.secret) && p.until > Date.now()) {
+      approval = p;
+      if (!joining) joining = p.invite;
+      if ($("mailStatus")) account();
+    } else sessionStorage.removeItem(approvalKey);
+  } catch {}
+  for (const event of ["focus", "pageshow", "online"]) window.addEventListener(event, checkApproval);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkApproval(); });
+  checkApproval();
 }
 function account() {
   closeSide();
-  let body = me ? "<p>This browser is authorised for 30 days from sign-in. Private profile details are stored on this device.</p>" + field("Local display name", "nickname", V.profiles[me.uid] || "") + btn("Save profile", "V.profiles[me.uid]=$('nickname').value;save();dismiss()", "Person", "primary") + "<h3>Devices</h3>" + me.devices.map((d, i) => '<div class="row between"><div>' + (d.did === me.did ? "This device" : "Device " + esc(d.did.slice(-6))) + "<br><small>Expires " + new Date(d.expires).toLocaleDateString() + "</small></div>" + btn(d.did === me.did ? "Sign out" : "Revoke", "revoke(" + i + ")", "close", "outline") + "</div>").join("") + btn("Delete online account", "eraseAccount()", "close", "warn") : onlineService ? '<p>Register or sign in. Your email is used for delivery and private account matching. Your browser keeps your universe keys.</p><form class="stack" onsubmit="event.preventDefault();requestLink()"><label>Email address<input required type="email" autocomplete="email" id="email"></label><button class="primary">Email a sign-in link</button></form><p id="mailStatus" role="status"></p>' : "<p>Online services are unavailable here. Open the deployed Cloudflare site with Email Sending enabled for registration, invitations and live rooms. Your local universes continue to work offline.</p>";
-  modal("Account & devices", body + btn("Personal journal", "journal()", "book", "outline") + btn("Open invitation or sign-in link", "pasteLink()", "link", "outline") + btn("Manage universes", "libraryView()", "book", "outline"));
+  let body = me ? "<p>This browser is authorised for 30 days from sign-in. Private profile details are stored on this device.</p>" + field("Local display name", "nickname", V.profiles[me.uid] || "") + btn("Save profile", "V.profiles[me.uid]=$('nickname').value;save();dismiss()", "Person", "primary") + "<h3>Devices</h3>" + me.devices.map((d, i) => '<div class="row between"><div>' + (d.did === me.did ? "This device" : "Device " + esc(d.did.slice(-6))) + "<br><small>Expires " + new Date(d.expires).toLocaleDateString() + "</small></div>" + btn(d.did === me.did ? "Sign out" : "Revoke", "revoke(" + i + ")", "close", "outline") + "</div>").join("") + btn("Delete online account", "eraseAccount()", "close", "warn") : approval ? waitingView() : onlineService ? '<p>Register or sign in. Your email is used for delivery and private account matching. Your browser keeps your universe keys.</p><form class="stack" onsubmit="event.preventDefault();requestLink()"><label>Email address<input required type="email" autocomplete="email" id="email"></label><button class="primary">Email a sign-in link</button></form><p id="mailStatus" role="status"></p>' : "<p>Online services are unavailable here. Open the deployed Cloudflare site with Email Sending enabled for registration, invitations and live rooms. Your local universes continue to work offline.</p>";
+  modal("Account & devices", body + btn("Personal journal", "journal()", "book", "outline") + btn("Open invitation", "pasteLink()", "link", "outline") + btn("Manage universes", "libraryView()", "book", "outline"));
 }
 function pasteLink() {
-  let value = prompt("Paste a Worldavourous link from this site.");
+  let value = prompt("Paste a Worldavourous invitation from this site.");
   if (!value) return;
   try {
     let url = new URL(value);
-    if (url.origin !== location.origin || !/^#(join|verify)\//.test(url.hash)) throw Error();
+    if (url.origin !== location.origin || !/^#join\//.test(url.hash)) throw Error();
     special(url.hash);
   } catch {
     alert("Check that this link belongs to this site.");
@@ -95,8 +178,7 @@ async function eraseAccount() {
 }
 function special(hash) {
   if (/^#verify\/[a-f0-9]{64}$/.test(hash)) {
-    ticket = hash.slice(8);
-    modal("Confirm this device", "<p>Only continue if you requested a Worldavourous sign-in on this browser.</p>" + btn("Sign in on this device", "confirmMail()", "lock", "primary") + '<p id="mailStatus" role="status"></p>');
+    toast("This older link has expired. Request a fresh email from Account.");
     return;
   }
   if (/^#join\/[a-f0-9]{32}\/[a-f0-9]{64}\/[a-f0-9]{64}(\/[a-f0-9]{32})?$/.test(hash)) {
