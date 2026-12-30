@@ -1,4 +1,8 @@
-# Worldavourous 2026.12.29.4
+# Worldavourous 2026.12.30.1
+
+## Getting started
+
+The main site has one starting action. Installation, online play and a local copy are independent options. Open the sliders button or add ?setup to revisit the page. The ?setup=install, ?setup=play and ?setup=server links open the relevant option. Source files and publishing tools are in the footer. Existing libraries, invitations and sign-in approvals are preserved.
 
 ## Sign-in from any email browser
 
@@ -7,7 +11,7 @@ Keep the requesting session open. Check that the reference in the email matches 
 ## Upgrade the existing service
 
 1. Export a password-protected universe backup from each site or local address in use. Export personal journals separately. End live sessions before deploying. A Worker update can close rooms.
-2. Put the private Worldavourous-Setup-v2026.12.29.4.ps1 beside the previous owner installer. The script looks for Worldavourous\.setup\target.json in that folder. Use a writable location outside a repository. Review the file and run it in PowerShell 7.2 or newer with `.\Worldavourous-Setup-v2026.12.29.4.ps1`. Use browser sign-in for GitHub CLI and Wrangler if asked. No account password or API key belongs in the script.
+2. Put the private Worldavourous-Setup-v2026.12.30.1.ps1 beside the previous owner installer. The script looks for Worldavourous\.setup\target.json in that folder. Use a writable location outside a repository. Review the file and run it in PowerShell 7.2 or newer with `.\Worldavourous-Setup-v2026.12.30.1.ps1`. Use browser sign-in for GitHub CLI and Wrangler if asked. No account password or API key belongs in the script.
 3. The fixed targets are themaptable-prog/Worldavourous on main, Pages from /docs and worldavourous.themaptable.com. The script compares managed paths with the previous release, refuses unexpected edits and pushes without force. It uses a temporary working directory. If the saved target is missing, confirm the existing Worker and sender before proceeding. For other projects use the general Install-Worldavourous.ps1.
 4. After publication checks, enter a recipient address you control for one real test message. Press Enter to skip. The test has no sign-in link. The temporary permission expires after 30 minutes. Test failure leaves deployed files in place. Use `-VerifyOnly` for a read-only check, `-SkipMail` to omit the prompt, or `-MailTest` for another test. That last option republishes the Worker with a fresh temporary permission even when the version is current.
 5. Share only the support block from Worldavourous\.setup\support.txt if something fails. Keep the local settings, sign-in links and vault private. If the app looks old, close all windows for that origin and reopen the app. Preserve browser site data.

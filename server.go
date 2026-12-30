@@ -25,7 +25,7 @@ import (
 //go:embed public/*.js public/*.css public/*.html public/*.webmanifest public/*.ico public/art/*
 var files embed.FS
 
-const version = "2026.12.29.4"
+const version = "2026.12.30.1"
 
 type Config struct {
 	IP   string

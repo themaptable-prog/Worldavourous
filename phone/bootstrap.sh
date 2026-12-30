@@ -8,7 +8,7 @@ PORT=${3:-8799}
 MODE=${4:-setup}
 [[ "$PORT" =~ ^[1-9][0-9]{3,4}$ ]] || { echo "Invalid port"; exit 1; }
 [[ -z "$BASE" || "$BASE" =~ ^https://[A-Za-z0-9./_-]+/$ ]] || { echo 'Use the HTTPS project directory ending with /'; exit 1; }
-printf 'Worldavourous · Debian installer · v2026.12.29.4\n'
+printf 'Worldavourous · Debian installer · v2026.12.30.1\n'
 if [[ "$MODE" != termux && "$MODE" != update && ( -n "${TERMUX_VERSION:-}" || "${PREFIX:-}" == */com.termux/files/usr ) ]]; then
   echo 'Termux detected. Checking proot-distro and the Debian container.'
   if ! command -v proot-distro >/dev/null;then

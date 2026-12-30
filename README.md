@@ -1,12 +1,25 @@
-# Worldavourous · v2026.12.29.4
+# Worldavourous · v2026.12.30.1
 
 A local-first campaign notebook, atlas, world workshop and live handout service. This is a first runnable release for a private playtest. Source, artwork and launchers are included. No Cloudflare account credentials or pre-existing campaign files are included.
 
 See [the upgrade and campaign guide](RELEASE.md) for this version. The fixed-destination owner upgrade is distributed separately.
 
-## First launch
+## Start here
 
-**Use Install-Worldavourous.ps1 for the full release.** Save the single file in its own writable folder on Windows. Verify its SHA-256 against the release list from a trusted copy. Open PowerShell there and run `.\Install-Worldavourous.ps1`. For an internet-marked file, review it before using Properties → Unblock if your computer allows it. The installer leaves execution policy unchanged. Use a normal account. PowerShell 7 is recommended.
+Open the [main site](https://worldavourous.themaptable.com/?setup) and choose **Start in browser**. Choose **Create universe** or **Open sample world**. No installer or email is needed. Return to setup with the sliders button.
+
+| Goal | What to use |
+|---|---|
+| Write, plan, draw maps or preview what players see | The browser includes the full editor. Wait for **Ready for offline writing** before disconnecting. |
+| Launch from the desktop or home screen | Install the Chrome app from the same address and Chrome profile to keep using your library. |
+| Invite players, host a room or join live | Sign in on the main site. Keep the host connected and reveal only what you choose. Signing in does not sync worlds. |
+| Open the site without internet even in a fresh browser | Run the optional Windows or Android server. This serves the site to your own device and uses a separate browser library. |
+
+**Switching addresses** — Back up in the original library first. A new browser profile, the GitHub Pages copy and a local address each have their own worlds. New visitors to the GitHub setup page are offered the main site. Returning users keep their existing library.
+
+## Optional downloads and publishing
+
+**For a separate deployment or bundled downloads, use Install-Worldavourous.ps1.** Save the single file in its own writable folder on Windows. Verify its SHA-256 against the release list from a trusted copy. Open PowerShell there and run `.\Install-Worldavourous.ps1`. For an internet-marked file, review it before using Properties → Unblock if your computer allows it. The installer leaves execution policy unchanged. Use a normal account. PowerShell 7 is recommended.
 
 | Main menu | What happens |
 |---|---|
@@ -24,14 +37,14 @@ Use arrow keys and Enter or select a number. Approvals default to No. Where a va
 ## Server and Chrome app
 
 - Windows can also run **Worldavourous-Server-x64.exe** alone. No Node, Git, Python or Linux installation is required for local use. This build is unsigned. The single EXE embeds the client. Run from the PowerShell menu to include the full set of local downloads. An isolated EXE links to the default published site for downloads.
-- The default [local address](http://127.0.0.1:8799/) opens Setup & downloads on a first visit. Use **Open in browser**, then create a universe or open the populated Salt Coast sample. Returning users go to their last world or home. The sliders button reopens setup. Append `?setup` to the site root to force the setup view, or `?home` for home.
-- **Install Chrome app** invokes Chrome's install offer when available and otherwise opens instructions. Run from HTTPS or the local server. Let the app finish loading online before relying on offline access. The installed app can display the cached editor even if the underlying server is stopped. Use **Check this device** for current server status.
+- The default [local address](http://127.0.0.1:8799/) opens the getting started page on a first visit. Use **Continue locally**, then create a universe or open the populated Salt Coast sample. Returning users go to their last world or home. The sliders button reopens setup. Append `?setup` to the site root to force the setup view, or `?home` for home.
+- **Install the Chrome app** offers a button that invokes Chrome's install offer when available and otherwise opens instructions. Run from HTTPS or the local server. Let the app finish loading online before relying on offline access. The installed app can display the cached editor even if the underlying server is stopped. Use **Check this device** for current server status.
 - Windows option 2 installs for the current user under `%APPDATA%\Worldavourous` and registers `worldavourous://start` under the current user's Software\Classes. After registration, use **Start installed server** on the setup page. The browser may request approval. Close the server console to stop. To update, close the old instance and run option 2 from the new release. To uninstall, use option 4 and then remove the application folder after backing up.
 - On a hosted site allow local network access only if you want the status probe. A blocked probe and an offline server look alike. The page remembers a successful check and can open a running server on return if you enable that preference. The probe checks the specified app port and the next port for a phone manager. For reliable hosted checks choose 127.0.0.1. There is no LAN listener, remote desktop, port forwarding or remote shell.
 
 ## Android and Debian
 
-1. The simplest phone setup is the hosted Chrome app. For a phone that also runs its own local server, install [Termux](https://f-droid.org/packages/com.termux/) and use **Android** on the published setup page. Configure the loopback IP and port under **Address & startup**. Keep 127.0.0.1 and 8799 unless there is a conflict. Check that 8800 is free for the browser manager. The server binds only to this device.
+1. The simplest phone setup is the hosted Chrome app. For a phone that also runs its own local server, install [Termux](https://f-droid.org/packages/com.termux/) and open **Run a local server → Install, start or update the server → Android** on the setup page. Configure the loopback IP and port under **Advanced server settings**. Keep 127.0.0.1 and 8799 unless there is a conflict. Check that 8800 is free for the browser manager. The server binds only to this device.
 2. Review and paste the page's command in Termux. The browser checks the local service. The script checks Termux, proot-distro and the default Debian container. It offers to install missing components. It needs the normal Termux environment or a Debian account with Python 3, curl and CA certificates. Installing Debian packages requires apt privileges. If a customised Debian already runs, execute the installer there directly.
 3. For a file-service transfer, copy **install-phone.sh** to the Debian home directory and run `bash "$HOME/install-phone.sh"`. From Termux itself use the same command with the correct downloaded path. To supply an update source, append a trusted HTTPS project root ending in a slash, e.g. `https://worldavourous.themaptable.com/` after deployment. Without that argument, re-run an updated file to upgrade. Keep the script in LF format.
 4. Use `wv` in Termux, or `wv-world` if the first name was taken. The commands are `start`, `status`, `stop`, `restart`, `configure`, `update` and `exit`. On plain Debian use `~/.local/bin/worldavourous` instead. A direct Debian start runs in the foreground. Keep that session open. Android may stop background work. Use `wv start` after reboot or process termination.

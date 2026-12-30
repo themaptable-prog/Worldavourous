@@ -1,6 +1,6 @@
 // Single small-group service. SQLite holds account metadata only. Live rooms exist in memory.
 import {DurableObject} from 'cloudflare:workers'
-const version='2026.12.29.4', enc=new TextEncoder(), hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('')
+const version='2026.12.30.1', enc=new TextEncoder(), hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('')
 const random=(n=32)=>hex(crypto.getRandomValues(new Uint8Array(n)))
 const sha=async s=>hex(await crypto.subtle.digest('SHA-256',enc.encode(s)))
 const reply=(o,status=200,extra={})=>Response.json(o,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...extra}})

@@ -77,7 +77,8 @@ async function start() {
     else restore()
     identity().then(() => {
       resumeApproval();
-      if(!live&&S&&!$("grid").classList.contains("portal"))header();else if(me&&!explicit&&!established)openHome();else if(me&&document.querySelector("#main .welcome"))welcome();
+      if ($("playBody")) refreshSetupPlay();
+      if(!live&&S&&!$("grid").classList.contains("portal"))header();else if(me&&!explicit&&!established&&$("playBody")&&!$("modal").open&&!document.querySelector(".setupOption[open]"))openHome();else if(me&&document.querySelector("#main .welcome"))welcome();
     });
   }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => fault("Offline installation is unavailable in this browser."));

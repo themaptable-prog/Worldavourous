@@ -83,3 +83,37 @@ test('offline world deep links reuse only the correct project shell',async()=>{
   assert.equal(await answer,expected)
  }
 })
+
+function onboarding(url,properties={}){
+ const state=new Map(),V={worlds:[]}
+ const c=vm.createContext({location:new URL(url),URL,URLSearchParams,localStorage:{getItem:k=>state.get(k),setItem:(k,v)=>state.set(k,v)},navigator:{userAgent:'Chrome',onLine:true},installed:()=>false,V,...properties})
+ vm.runInContext(src('setup.js'),c)
+ return text=>vm.runInContext(text,c)
+}
+test('only a new online GitHub visitor defaults to the shared site',()=>{
+ const pages='https://themaptable-prog.github.io/Worldavourous/'
+ const run=onboarding(pages)
+ assert.equal(run('useMainSite()'),true)
+ assert.equal(run('V.worlds.push({uid:"a"}); useMainSite()'),false)
+ assert.equal(run('V.worlds=[];localStorage.setItem(localPrefs+".seen","yes");useMainSite()'),false)
+ assert.equal(onboarding(pages)('navigator.onLine=false;useMainSite()'),false)
+ assert.equal(onboarding(pages,{installed:()=>true})('useMainSite()'),false)
+ assert.equal(onboarding('https://worldavourous.themaptable.com/')('useMainSite()'),false)
+ assert.equal(onboarding('http://127.0.0.1:8799/')('useMainSite()'),false)
+})
+test('server settings keep the manager on the next port and on this device',()=>{
+ const run=onboarding('http://127.0.0.1:9050/')
+ assert.equal(run('endpoint(1)'),'http://127.0.0.1:9051/')
+ assert.equal(run('validHost({ip:"192.168.0.1",port:9000})'),false)
+ assert.equal(run('validHost({ip:"127.0.0.1",port:65535})'),false)
+ assert.equal(run('validHost({ip:"127.0.0.1",port:8799})'),true)
+})
+test('the install, sign-in and server panels start collapsed',()=>{
+ const run=onboarding('https://worldavourous.themaptable.com/')
+ for(const id of ['install','play','server']){
+  const panel=run('setupOption("'+id+'","M1 1","title","description","action")')
+  assert.match(panel,/^<details class="setupOption" id="\w+"><summary>/)
+  assert.ok(panel.indexOf('description')<panel.indexOf('</summary>'))
+  assert.ok(panel.indexOf('action')>panel.indexOf('</summary>'))
+ }
+})

@@ -4,7 +4,7 @@ P=pathlib.Path
 root=P(__file__).resolve().parent.parent
 os.chdir(root)
 out=(root/'dist');out.mkdir(exist_ok=True)
-release='2026.12.29.4'
+release='2026.12.30.1'
 exe=out/'Worldavourous-Server-x64.exe'
 subprocess.run(['go','build','-buildvcs=false','-trimpath','-ldflags=-s -w','-o',str(exe),'.'],check=True,env={**os.environ,'CGO_ENABLED':'0','GOOS':'windows','GOARCH':'amd64'})
 files=[P(n) for n in ['README.md','CLOUDFLARE.md','LICENSE-nacl.txt','.gitignore','go.mod','server.go','server_test.go','worker.js','wrangler.json','package.json','package-lock.json','phone/bootstrap.sh','phone/manager.py','phone/update.sh','setup/local.mjs','setup/installer.ps1.in','setup/package.py','tests/release.test.js','tests/campaign.test.js','RELEASE.md']]

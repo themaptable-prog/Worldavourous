@@ -16,6 +16,10 @@ async function identity() {
   } catch {
     me = null;
   }
+  if (typeof refreshSetupPlay === "function") {
+    setupIdentityChecked = true;
+    refreshSetupPlay();
+  }
 }
 const approvalKey = "wv-approval-v2";
 let approval = null, approvalTimer, sendingLink = false;
@@ -67,6 +71,7 @@ function finishApproval(p, message) {
       joinPrompt();
     }
   }
+  if ($("playBody")) refreshSetupPlay();
   toast(message);
 }
 async function cancelApproval() {
@@ -135,6 +140,11 @@ function resumeApproval() {
 function account() {
   closeSide();
   let body = me ? "<p>This browser is authorised for 30 days from sign-in. Private profile details are stored on this device.</p>" + field("Local display name", "nickname", V.profiles[me.uid] || "") + btn("Save profile", "V.profiles[me.uid]=$('nickname').value;save();dismiss()", "Person", "primary") + "<h3>Devices</h3>" + me.devices.map((d, i) => '<div class="row between"><div>' + (d.did === me.did ? "This device" : "Device " + esc(d.did.slice(-6))) + "<br><small>Expires " + new Date(d.expires).toLocaleDateString() + "</small></div>" + btn(d.did === me.did ? "Sign out" : "Revoke", "revoke(" + i + ")", "close", "outline") + "</div>").join("") + btn("Delete online account", "eraseAccount()", "close", "warn") : approval ? waitingView() : onlineService ? '<p>Register or sign in. Your email is used for delivery and private account matching. Your browser keeps your universe keys.</p><form class="stack" onsubmit="event.preventDefault();requestLink()"><label>Email address<input required type="email" autocomplete="email" id="email"></label><button class="primary">Email a sign-in link</button></form><p id="mailStatus" role="status"></p>' : "<p>Online services are unavailable here. Open the deployed Cloudflare site with Email Sending enabled for registration, invitations and live rooms. Your local universes continue to work offline.</p>";
+  if ($("playBody") && !me) {
+    refreshSetupPlay();
+    modal("Sign in for live play", body);
+    return;
+  }
   modal("Account & devices", body + btn("Personal journal", "journal()", "book", "outline") + btn("Open invitation", "pasteLink()", "link", "outline") + btn("Manage universes", "libraryView()", "book", "outline"));
 }
 function pasteLink() {
@@ -155,7 +165,7 @@ async function revoke(i) {
     if (d.did === me.did){disconnect();if(lockSalt){await lockNow();return}}
     await identity();
     account();
-    if (S) header();
+    if (S && !$("playBody")) header();
   } catch (e) {
     alert(e.message);
   }
@@ -170,7 +180,8 @@ async function eraseAccount() {
     disconnect();
     me = null;
     dismiss();
-    if (S) header();
+    if (S && !$("playBody")) header();
+    if ($("playBody")) refreshSetupPlay();
     toast("Online account removed");
   } catch (e) {
     alert(e.message);
